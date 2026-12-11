@@ -160,6 +160,10 @@ func auditCmd(args []string) error {
 func publishCmd(args []string) error {
 	fs := flag.NewFlagSet("publish", flag.ExitOnError)
 	to := fs.String("to", "", "target branch (default: the session's branch)")
+	// The session may come before or after --to.
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		args = append(args[1:], args[0])
+	}
 	fs.Parse(args)
 	if fs.NArg() != 1 {
 		return errors.New("usage: brine publish SESSION [--to BRANCH]")

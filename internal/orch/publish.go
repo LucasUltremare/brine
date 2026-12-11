@@ -166,10 +166,24 @@ func (p *Publisher) Push(ctx context.Context, x store.Session, plan PublishPlan)
 	}
 	out := strings.TrimSpace(string(r.Stdout) + "\n" + string(r.Stderr))
 	if r.Code != 0 {
-		if strings.Contains(out, "non-fast-forward") || strings.Contains(out, "[rejected]") {
-			return "", fmt.Errorf("the remote branch %s has commits the session does not have; Brine never force-pushes. Pull them into the session first, or push another branch", plan.To)
-		}
-		return "", fmt.Errorf("push failed: %s", lastLines(out, 8))
+		return "", pushError(out, plan.To)
 	}
 	return fmt.Sprintf("Pushed %s to %s on %s.\n%s", x.Branch, plan.To, plan.Repo, lastLines(out, 6)), nil
+}
+
+// pushError explains a failed push from git's output.
+func pushError(out, to string) error {
+	if strings.Contains(out, "non-fast-forward") || strings.Contains(out, "[rejected]") {
+		return fmt.Errorf("the remote branch %s has commits the session does not have; Brine never force-pushes. Pull them into the session first, or push another branch", to)
+	}
+	// The repository has a branch named like a folder of this one ("brine"
+	// blocks "brine/x"), and git cannot hold both.
+	const tail, head = "' exists; cannot create", "'refs/heads/"
+	if i := strings.Index(out, tail); i > 0 {
+		if j := strings.LastIndex(out[:i], head); j >= 0 {
+			return fmt.Errorf("the repository already has a branch named %q, so %s cannot sit next to it. Publish to another name, for example %s",
+				out[j+len(head):i], to, strings.ReplaceAll(to, "/", "-"))
+		}
+	}
+	return fmt.Errorf("push failed: %s", lastLines(out, 8))
 }

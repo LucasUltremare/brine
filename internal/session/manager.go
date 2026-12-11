@@ -840,7 +840,7 @@ func (m *Manager) removeSessionDir(id string) error {
 	if !strings.HasPrefix(dir, root) {
 		return fmt.Errorf("refusing to remove %s", dir)
 	}
-	return os.RemoveAll(dir)
+	return removeTree(dir)
 }
 
 // ReconcileReport says what Reconcile changed.
