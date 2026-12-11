@@ -3,7 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, wsURL } from "../lib/api";
 import { backoff } from "../lib/backoff";
 import { useFeed } from "../lib/feed";
@@ -33,6 +33,7 @@ import { Meter, StatusChip } from "../components/status";
 import { MenuButton, type MenuItem } from "../components/menu";
 import { AskBrineButton } from "../components/shell";
 import { dock, useDock } from "../lib/brine-dock";
+import { isShellId, MAIN_TAB, resolveTab, shellLabel, tabAfterClose } from "../lib/shells";
 
 /** The terminal palette follows the theme's terminal background. */
 type Conn = "connecting" | "live" | "reconnecting" | "ended";
@@ -118,6 +119,12 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
   );
 
   const ahead = useAhead(session);
+  const shellTabs = useShells(session, onError);
+  // `exit` in a shell ends its tmux session: drop the tab instead of leaving a dead one.
+  const { active: activeTab, forget } = shellTabs;
+  useEffect(() => {
+    if (term.conn === "ended" && activeTab !== MAIN_TAB) forget(activeTab);
+  }, [term.conn, activeTab, forget]);
   const act = (a: "pause" | "stop") => {
     if (session) api.action(session.id, a).catch((e: Error) => onError(e.message));
   };
@@ -248,8 +255,15 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
           </span>
           {session ? <MenuButton label="Session actions" items={menu} /> : null}
         </header>
+        {session?.status === "running" ? <ShellTabs session={session} tabs={shellTabs} /> : null}
         {session?.status === "running" ? (
-          <TerminalView key={session.id} session={session} onState={setTerm} onStep={step} />
+          <TerminalView
+            key={`${session.id}/${shellTabs.active}`}
+            session={session}
+            shell={shellTabs.active === MAIN_TAB ? undefined : shellTabs.active}
+            onState={setTerm}
+            onStep={step}
+          />
         ) : session ? (
           <NotRunning session={session} onError={onError} />
         ) : (
@@ -314,6 +328,131 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
             <SessionList current={name} sessions={order} onPick={() => setSheet(false)} bare onError={onError} />
           </div>
         </Sheet>
+      ) : null}
+    </div>
+  );
+}
+
+interface ShellTabsState {
+  shells: string[];
+  max: number;
+  active: string;
+  setActive: (id: string) => void;
+  open: () => void;
+  close: (id: string) => void;
+  busy: boolean;
+  /** Drops a tab whose shell already ended. */
+  forget: (id: string) => void;
+}
+
+/** The session's extra shells (tmux sessions in its container) and which tab is showing. */
+function useShells(session: Session | undefined, onError: (m: string) => void): ShellTabsState {
+  const sid = session?.status === "running" ? session.id : "";
+  const [shells, setShells] = useState<string[]>([]);
+  const [max, setMax] = useState(6);
+  const [active, setActive] = useState(MAIN_TAB);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setShells([]);
+    setActive(MAIN_TAB);
+    if (!sid) return;
+    let live = true;
+    api
+      .shells(sid)
+      .then((r) => {
+        if (!live) return;
+        setShells(r.shells);
+        setMax(r.max);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [sid]);
+
+  const open = () => {
+    if (!sid || busy) return;
+    setBusy(true);
+    api
+      .openShell(sid)
+      .then(({ id }) => {
+        setShells((l) => (l.includes(id) ? l : [...l, id].sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)))));
+        setActive(id);
+      })
+      .catch((e: Error) => onError(e.message))
+      .finally(() => setBusy(false));
+  };
+  const close = (id: string) => {
+    if (!sid || !isShellId(id)) return;
+    api
+      .closeShell(sid, id)
+      .catch((e: Error) => onError(e.message))
+      .finally(() => {
+        setActive((a) => (a === id ? tabAfterClose(shells, id) : a));
+        setShells((l) => l.filter((x) => x !== id));
+      });
+  };
+  const forget = useCallback((id: string) => {
+    setActive((a) => (a === id ? MAIN_TAB : a));
+    setShells((l) => l.filter((x) => x !== id));
+  }, []);
+  return { shells, max, active: resolveTab(shells, active), setActive, open, close, busy, forget };
+}
+
+/** Tabs above the terminal: the CLI first, then the shells opened next to it. */
+function ShellTabs({ session, tabs }: { session: Session; tabs: ShellTabsState }) {
+  const readOnly = useReadOnly();
+  if (!tabs.shells.length && readOnly) return null;
+  const tab = (id: string, label: string, icon: ReactNode, closable: boolean) => (
+    <div
+      key={id}
+      role="tab"
+      tabIndex={0}
+      aria-selected={tabs.active === id}
+      className="tab"
+      onClick={() => tabs.setActive(id)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          tabs.setActive(id);
+        }
+      }}
+    >
+      {icon}
+      {label}
+      {closable && !readOnly ? (
+        <button
+          type="button"
+          className="x"
+          aria-label={`Close ${label}`}
+          title="Close"
+          onClick={(e) => {
+            e.stopPropagation();
+            tabs.close(id);
+          }}
+        >
+          <Icon name="x" size={12} />
+        </button>
+      ) : null}
+    </div>
+  );
+  return (
+    <div className="tabs shrink-0" role="tablist" aria-label="Terminals">
+      {tab(MAIN_TAB, session.cli, <CliCube cli={session.cli} status={session.status} size={14} />, false)}
+      {tabs.shells.map((id) => tab(id, shellLabel(id), <Icon name="term" size={14} />, true))}
+      {!readOnly ? (
+        <button
+          type="button"
+          className="icon-btn"
+          style={{ width: 26, height: 26, margin: "0 0 3px 2px" }}
+          aria-label="New terminal"
+          title={tabs.shells.length >= tabs.max ? `At most ${tabs.max} shells` : "New terminal"}
+          disabled={tabs.busy || tabs.shells.length >= tabs.max}
+          onClick={tabs.open}
+        >
+          <Icon name="plus" size={15} />
+        </button>
       ) : null}
     </div>
   );
@@ -459,10 +598,13 @@ function NotRunning({ session, onError }: { session: Session; onError: (m: strin
 
 function TerminalView({
   session,
+  shell,
   onState,
   onStep,
 }: {
   session: Session;
+  /** An extra shell's id; the CLI's own terminal when absent. */
+  shell?: string;
   onState: (s: TermState) => void;
   onStep: (dir: Step) => void;
 }) {
@@ -559,7 +701,9 @@ function TerminalView({
 
     const connect = () => {
       if (disposed) return;
-      const url = wsURL(`/api/v1/sessions/${encodeURIComponent(session.id)}/term?cols=${term.cols}&rows=${term.rows}`);
+      const url = wsURL(
+        `/api/v1/sessions/${encodeURIComponent(session.id)}/term?cols=${term.cols}&rows=${term.rows}${shell ? `&shell=${encodeURIComponent(shell)}` : ""}`,
+      );
       const sock = new WebSocket(url);
       sock.binaryType = "arraybuffer";
       ws = sock;
@@ -644,7 +788,7 @@ function TerminalView({
       ws?.close(1000);
       term.dispose();
     };
-  }, [session.id, termFontSize, readOnly]);
+  }, [session.id, shell, termFontSize, readOnly]);
 
   const paste = () => {
     navigator.clipboard

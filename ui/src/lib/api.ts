@@ -255,6 +255,10 @@ export const api = {
   action: (s: string, action: "pause" | "resume" | "stop" | "start") =>
     call<Session>("POST", `/api/v1/sessions/${id(s)}/${action}`),
   remove: (s: string, mode: DeleteMode) => call<void>("DELETE", `/api/v1/sessions/${id(s)}?mode=${mode}`),
+  shells: (s: string) => call<{ shells: string[]; max: number }>("GET", `/api/v1/sessions/${id(s)}/shells`),
+  openShell: (s: string) => call<{ id: string }>("POST", `/api/v1/sessions/${id(s)}/shells`),
+  closeShell: (s: string, shell: string) =>
+    call<void>("DELETE", `/api/v1/sessions/${id(s)}/shells/${encodeURIComponent(shell)}`),
   restore: (s: string) => call<Session>("POST", `/api/v1/sessions/${id(s)}/restore`),
   trash: () => call<Session[]>("GET", "/api/v1/trash"),
   emptyTrash: () => call<{ purged: string[] }>("DELETE", "/api/v1/trash"),
