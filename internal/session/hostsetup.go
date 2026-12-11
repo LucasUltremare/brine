@@ -34,12 +34,39 @@ func (m *Manager) HostSetup(ctx context.Context) bool {
 	return err == nil && ok && v == "true"
 }
 
-func (m *Manager) hostHome() string {
+// hostHomes lists the homes to look in, in order: the user's home, and on
+// WSL also their Windows home, where people who run Brine in WSL usually
+// keep their CLI setup. Each CLI's setup comes from the first home that has
+// its folder (setupFrom).
+func (m *Manager) hostHomes() []string {
 	if m.cfg.HostHome != "" {
-		return m.cfg.HostHome
+		return []string{m.cfg.HostHome}
 	}
 	h, _ := os.UserHomeDir()
-	return h
+	homes := []string{h}
+	if w := windowsHome(); w != "" {
+		homes = append(homes, w)
+	}
+	return homes
+}
+
+// setupFrom returns cli's setup items from the first of homes that has the
+// CLI's folder (~/.claude for example) as a real folder, not a link.
+func setupFrom(homes []string, cli string) []env.Mount {
+	items := env.SetupItems[cli]
+	if len(items) == 0 {
+		return nil
+	}
+	dir, _, _ := strings.Cut(items[0], "/")
+	for _, h := range homes {
+		if h == "" {
+			continue
+		}
+		if fi, err := os.Lstat(filepath.Join(h, dir)); err == nil && fi.IsDir() {
+			return setupItems(h, cli)
+		}
+	}
+	return nil
 }
 
 // setupItems lists the items of cli's setup that exist under home, as
@@ -79,7 +106,7 @@ func (m *Manager) setupMounts(ctx context.Context, x store.Session, base []env.M
 		return nil
 	}
 	var out []env.Mount
-	for _, sm := range setupItems(m.hostHome(), x.CLI) {
+	for _, sm := range setupFrom(m.hostHomes(), x.CLI) {
 		if err := mountPoint(base, sm.Target, strings.HasSuffix(sm.Target, ".md")); err != nil {
 			continue // left out rather than failing the session
 		}

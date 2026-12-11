@@ -1003,7 +1003,7 @@ function StorageTab({ onError }: { onError: (m: string) => void }) {
           title="Bring my CLI setup into sessions"
           sub={
             s.host_setup
-              ? "New and restarted sessions get your global instructions, agents, commands and skills from this computer, read-only. Never your sign-ins or settings."
+              ? "New and restarted sessions get your global instructions, agents, commands and skills from this computer (on WSL, from Windows when Linux has none), read-only. Never your sign-ins or settings."
               : "Sessions start without your global CLI instructions. Turn on to bring them in, read-only."
           }
           right={
