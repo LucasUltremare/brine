@@ -3,10 +3,6 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.sh | sh
 #
-# While the repository is private, fetch it with the GitHub CLI instead:
-#
-#   gh api -H "Accept: application/vnd.github.raw" repos/LucasUltremare/brine/contents/scripts/get.sh | sh
-#
 # On Windows, use get.ps1 (it sets up WSL2 and runs this inside Ubuntu).
 #
 # It gets the source (git clone, or pull when already there), installs the
@@ -140,12 +136,7 @@ main() {
   else
     say "Getting the source into $src"
     mkdir -p "$(dirname "$src")"
-    if have gh && gh auth status >/dev/null 2>&1; then
-      gh repo clone "$REPO" "$src" -- --depth 1 --branch "$ref"
-    else
-      git clone --depth 1 --branch "$ref" "https://github.com/$REPO.git" "$src" ||
-        die "could not clone $REPO. While it is private, sign in first: gh auth login"
-    fi
+    git clone --depth 1 --branch "$ref" "https://github.com/$REPO.git" "$src" || die "could not clone $REPO"
   fi
 
   # shellcheck disable=SC2086

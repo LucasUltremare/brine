@@ -4,10 +4,6 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get-release.sh | sh
 #
-# While the repository is private:
-#
-#   gh api -H "Accept: application/vnd.github.raw" repos/LucasUltremare/brine/contents/scripts/get-release.sh | sh
-#
 # get.sh is the other installer: it builds from source (and is the one
 # Settings → Updates follows).
 #
@@ -21,9 +17,6 @@
 # SHA256SUMS, pulls the session image of that version, and on Linux with
 # systemd runs Brine as a user service that starts at login. It never uses
 # sudo and never changes your container runtime's settings.
-#
-# From a private repository, sign in with the GitHub CLI first (gh auth
-# login): the script then downloads through gh.
 set -eu
 
 repo="${BRINE_REPO:-LucasUltremare/brine}"
@@ -77,19 +70,14 @@ have git || die "install git first, then run this again."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-# download NAME: fetch a release file into $tmp, by plain HTTPS or, for a
-# private repository, through a signed-in GitHub CLI.
+# download NAME: fetch a release file into $tmp over HTTPS.
 tag=""
 [ -n "$version" ] && tag="v$version"
 download() {
   if [ -n "${BRINE_DOWNLOAD_URL:-}" ]; then url="$BRINE_DOWNLOAD_URL/$1" # a mirror (or a test)
   elif [ -n "$tag" ]; then url="https://github.com/$repo/releases/download/$tag/$1"
   else url="https://github.com/$repo/releases/latest/download/$1"; fi
-  if curl -fsSL --retry 2 -o "$tmp/$1" "$url" 2>/dev/null; then return 0; fi
-  if have gh && gh auth status >/dev/null 2>&1; then
-    gh release download ${tag:+"$tag"} --repo "$repo" --pattern "$1" --dir "$tmp" --clobber && return 0
-  fi
-  die "could not download $1 from $repo. If the repository is private, run 'gh auth login' first."
+  curl -fsSL --retry 2 -o "$tmp/$1" "$url" || die "could not download $1 from $url"
 }
 
 say "Downloading Brine ${version:-(latest)} for $os/$arch"
@@ -116,7 +104,7 @@ bin="$prefix/bin/brine"
 image=$("$bin" image)
 say "Pulling the session image $image (about 2 GB the first time)"
 if ! "$runtime" pull "$image"; then
-  echo "Could not pull it now; Brine pulls it on start. If the package is private, run: $runtime login ghcr.io" >&2
+  echo "Could not pull it now; Brine pulls it on start." >&2
 fi
 
 started=0

@@ -2,10 +2,6 @@
 #
 #   irm https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.ps1 | iex
 #
-# While the repository is private, download this file from GitHub and run it:
-#
-#   powershell -ExecutionPolicy Bypass -File get.ps1
-#
 # Brine runs on Linux, so on Windows it runs inside WSL2 (as Podman and Docker
 # do too) and you use it in the Windows browser. This script:
 #   1. installs WSL with Ubuntu when it is missing (asks for administrator
@@ -50,12 +46,7 @@ function Install-Brine {
   $inner = @'
 set -e
 url=https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.sh
-if ! curl -fsSL $url -o /tmp/brine-get.sh 2>/dev/null; then
-  echo 'The Brine repository is private: signing in to GitHub first.'
-  command -v gh >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gh; }
-  gh auth status >/dev/null 2>&1 || gh auth login --hostname github.com --git-protocol https --web
-  gh api -H 'Accept: application/vnd.github.raw' repos/LucasUltremare/brine/contents/scripts/get.sh > /tmp/brine-get.sh
-fi
+curl -fsSL $url -o /tmp/brine-get.sh
 sh /tmp/brine-get.sh --install-deps
 '@ -replace "`r", ''
 
