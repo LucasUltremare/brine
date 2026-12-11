@@ -1437,7 +1437,11 @@ function UpdatesTab({ onError }: { onError: (m: string) => void }) {
             ) : u.check_error ? (
               <span className="text-[var(--wait)]">Could not check: {u.check_error}</span>
             ) : u.available ? (
-              <>A new version is ready on {u.branch || "main"}.</>
+              u.mode === "release" ? (
+                <>Brine {u.latest} is ready.</>
+              ) : (
+                <>A new version is ready on {u.branch || "main"}.</>
+              )
             ) : u.checked_at ? (
               <>Up to date · checked {ago(u.checked_at)}</>
             ) : (
@@ -1481,8 +1485,9 @@ function UpdatesTab({ onError }: { onError: (m: string) => void }) {
           {u.error ? <p className="sub mt-1 text-[var(--danger)]">{u.error}</p> : null}
           {u.running ? (
             <p className="sub mt-1">
-              Building the new version and the session image. The first update can take a few minutes; you can leave
-              this page.
+              {u.mode === "release"
+                ? "Downloading the new version and its session image. It can take a few minutes; you can leave this page."
+                : "Building the new version and the session image. The first update can take a few minutes; you can leave this page."}
             </p>
           ) : null}
           {showLog ? (

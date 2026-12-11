@@ -106,6 +106,17 @@ func updateViaDaemon(checkOnly bool) error {
 
 // printCheck says what a check found; true when there is something to install.
 func printCheck(st update.State) bool {
+	if st.Mode == "release" {
+		if !st.Available {
+			fmt.Printf("Brine is up to date (%s, the latest release).\n", st.Version)
+			return false
+		}
+		fmt.Printf("New release: %s → %s\n", st.Version, st.Latest)
+		for _, n := range st.Notes {
+			fmt.Println("  • " + n)
+		}
+		return true
+	}
 	if !st.Available {
 		fmt.Printf("Brine is up to date (%s %s on %s).\n", st.Version, short(st.Current), orMain(st.Branch))
 		return false

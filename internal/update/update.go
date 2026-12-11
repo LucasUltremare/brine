@@ -1,8 +1,9 @@
-// Package update keeps Brine current. Brine is installed from source (the
-// install command clones the repository into ~/.local/share/brine-src and
-// builds it), so an update is: fetch that branch, check it out, run the new
-// scripts/install.sh, and restart the daemon on the new binary. Sessions are
-// containers, so they keep running across the restart.
+// Package update keeps Brine current. A source install (get.sh clones the
+// repository into ~/.local/share/brine-src and builds it) updates by
+// fetching that branch, checking it out and running the new
+// scripts/install.sh. A release install (get-release.sh) updates from the
+// latest GitHub release (release.go). Either way the daemon then restarts on
+// the new binary; sessions are containers, so they keep running.
 package update
 
 import (
@@ -37,6 +38,7 @@ type State struct {
 	Version   string     `json:"version"`
 	Current   string     `json:"current,omitempty"` // commit this binary was built from
 	Branch    string     `json:"branch,omitempty"`
+	Mode      string     `json:"mode,omitempty"` // "source" or "release"
 	Supported bool       `json:"supported"`
 	Why       string     `json:"why,omitempty"` // when not supported
 	Latest    string     `json:"latest,omitempty"`
@@ -66,6 +68,9 @@ type Service struct {
 	Publish func(typ string, data any)
 	// Restart is called after a successful install. nil: just report.
 	Restart func()
+	// API and Download override https://api.github.com and
+	// https://github.com for release installs (tests).
+	API, Download string
 
 	mu  sync.Mutex
 	st  State
@@ -90,11 +95,15 @@ func (s *Service) init() {
 		s.st.Updated = os.Getenv("BRINE_UPDATED_FROM")
 		_ = os.Unsetenv("BRINE_UPDATED_FROM")
 		s.st.Current = s.Commit
+		if s.isRelease() {
+			s.st.Supported, s.st.Mode = true, "release"
+			return
+		}
 		if why := s.unsupported(); why != "" {
 			s.st.Why = why
 			return
 		}
-		s.st.Supported = true
+		s.st.Supported, s.st.Mode = true, "source"
 		if b, err := s.git(context.Background(), "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
 			s.st.Branch = b
 		}
@@ -110,7 +119,7 @@ func (s *Service) init() {
 
 func (s *Service) unsupported() string {
 	if fi, err := os.Stat(filepath.Join(s.Src, ".git")); err != nil || !fi.IsDir() {
-		return "Brine was not installed with the install command (there is no source in " + s.Src + "). Update it the way you installed it."
+		return "This Brine is neither a release build nor installed from source (no checkout in " + s.Src + "). To switch to release updates, run: " + s.releaseCommand()
 	}
 	if _, err := os.Stat(filepath.Join(s.Src, "scripts", "install.sh")); err != nil {
 		return s.Src + " is not Brine's source."
@@ -186,7 +195,11 @@ func (s *Service) Check(ctx context.Context) (State, error) {
 	s.mu.Unlock()
 	s.change(func(*State) {})
 
-	latest, notes, err := s.fetch(ctx)
+	fetch := s.fetch
+	if s.st.Mode == "release" {
+		fetch = s.fetchRelease
+	}
+	latest, notes, err := fetch(ctx)
 	now := time.Now()
 	s.change(func(st *State) {
 		st.Checking = false
@@ -197,7 +210,11 @@ func (s *Service) Check(ctx context.Context) (State, error) {
 		}
 		st.CheckErr = ""
 		st.Latest = latest
-		st.Available = latest != "" && latest != st.Current
+		if st.Mode == "release" {
+			st.Available = newer(latest, st.Version)
+		} else {
+			st.Available = latest != "" && latest != st.Current
+		}
 		st.Notes = notes
 		if !st.Available {
 			st.Notes = nil
@@ -293,7 +310,11 @@ func (s *Service) apply(ctx context.Context) {
 	if s.Restart != nil {
 		// Let the event reach the browsers before the daemon goes away.
 		time.Sleep(700 * time.Millisecond)
-		_ = os.Setenv("BRINE_UPDATED_FROM", s.st.Current)
+		from := s.st.Current
+		if s.st.Mode == "release" {
+			from = s.st.Version
+		}
+		_ = os.Setenv("BRINE_UPDATED_FROM", from)
 		s.Restart()
 	}
 }
@@ -312,6 +333,9 @@ func (s *Service) install(ctx context.Context) error {
 		s.change(func(st *State) { st.Step = step })
 	}
 
+	if s.st.Mode == "release" {
+		return s.installRelease(ctx, say)
+	}
 	say("Getting the new version")
 	latest, notes, err := s.fetch(ctx)
 	if err != nil {

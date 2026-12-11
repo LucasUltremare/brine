@@ -109,6 +109,7 @@ export interface UpdateState {
   version: string;
   current?: string;
   branch?: string;
+  mode?: "source" | "release";
   supported: boolean;
   why?: string;
   latest?: string;

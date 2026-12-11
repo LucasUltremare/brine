@@ -1,0 +1,152 @@
+//go:build linux || darwin
+
+package update
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNewer(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"0.1.4", "0.1.3", true}, {"0.2.0", "0.1.9", true}, {"1.0.0", "0.9.9", true}, {"0.1.10", "0.1.9", true},
+		{"0.1.3", "0.1.3", false}, {"0.1.2", "0.1.3", false}, {"0.1.4", "0.1.0-dev", false}, {"x", "0.1.0", false},
+	} {
+		if got := newer(c.a, c.b); got != c.want {
+			t.Errorf("newer(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+}
+
+// fakeRelease serves a latest release of version, whose archive holds a
+// "brine" script that prints that version.
+func fakeRelease(t *testing.T, version string, corrupt bool) *httptest.Server {
+	t.Helper()
+	script := "#!/bin/sh\ncase \"$1\" in version) echo \"brine " + version + "\";; image) echo test/img:" + version + ";; esac\n"
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	_ = tw.WriteHeader(&tar.Header{Name: "brine_x/brine", Mode: 0o755, Size: int64(len(script)), Typeflag: tar.TypeReg})
+	_, _ = tw.Write([]byte(script))
+	_ = tw.Close()
+	_ = gz.Close()
+	archive := buf.Bytes()
+	sum := sha256.Sum256(archive)
+	if corrupt {
+		sum[0] ^= 0xff
+	}
+	file := "brine_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/o/r/releases/latest", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"tag_name":"v` + version + `"}`))
+	})
+	mux.HandleFunc("/repos/o/r/compare/", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"commits":[{"commit":{"message":"Older change"}},{"commit":{"message":"Newest change\n\nbody"}}]}`))
+	})
+	mux.HandleFunc("/o/r/releases/download/v"+version+"/SHA256SUMS", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(hex.EncodeToString(sum[:]) + "  ./" + file + "\n"))
+	})
+	mux.HandleFunc("/o/r/releases/download/v"+version+"/"+file, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(archive)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func releaseService(t *testing.T, srv *httptest.Server) (*Service, string) {
+	t.Helper()
+	t.Setenv("BRINE_REPO", "o/r")
+	exe := filepath.Join(t.TempDir(), "bin", "brine")
+	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho brine 0.1.3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &Service{Version: "0.1.3", Src: t.TempDir(), Exe: exe, API: srv.URL, Download: srv.URL}, exe
+}
+
+func TestReleaseUpdate(t *testing.T) {
+	srv := fakeRelease(t, "0.1.4", false)
+	s, exe := releaseService(t, srv)
+	if st := s.State(); !st.Supported || st.Mode != "release" {
+		t.Fatalf("release install not recognised: %+v", st)
+	}
+	st, err := s.Check(context.Background())
+	if err != nil || !st.Available || st.Latest != "0.1.4" {
+		t.Fatalf("check: %v %+v", err, st)
+	}
+	if len(st.Notes) != 2 || st.Notes[0] != "Newest change" {
+		t.Fatalf("notes: %q", st.Notes)
+	}
+	if err := s.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := s.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(exe)
+	if !strings.Contains(string(b), "brine 0.1.4") {
+		t.Fatalf("binary not replaced: %s", b)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(exe), ".brine.new")); !os.IsNotExist(err) {
+		t.Fatal("left a .brine.new behind")
+	}
+}
+
+func TestReleaseUpdateRefusesBadChecksum(t *testing.T) {
+	srv := fakeRelease(t, "0.1.4", true)
+	s, exe := releaseService(t, srv)
+	if err := s.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := s.Wait(ctx); err == nil || !strings.Contains(err.Error(), "checksum") {
+		t.Fatalf("want a checksum error, got %v", err)
+	}
+	if b, _ := os.ReadFile(exe); !strings.Contains(string(b), "0.1.3") {
+		t.Fatal("binary changed despite a bad checksum")
+	}
+}
+
+func TestReleaseUpToDate(t *testing.T) {
+	srv := fakeRelease(t, "0.1.3", false)
+	s, _ := releaseService(t, srv)
+	st, err := s.Check(context.Background())
+	if err != nil || st.Available {
+		t.Fatalf("same version offered as an update: %v %+v", err, st)
+	}
+}
+
+func TestReleaseCommand(t *testing.T) {
+	t.Setenv("BRINE_REPO", "o/r")
+	s := &Service{Exe: "/usr/local/bin/brine", Runtime: "podman"}
+	want := "curl -fsSL https://raw.githubusercontent.com/o/r/main/scripts/get-release.sh | sh -s -- --runtime podman --prefix /usr/local"
+	if got := s.releaseCommand(); got != want {
+		t.Fatalf("got %q", got)
+	}
+	// A dev build without a checkout points at that command.
+	s = &Service{Version: "0.1.0-dev", Src: t.TempDir(), Exe: "/usr/local/bin/brine", Runtime: "podman"}
+	if st := s.State(); st.Supported || !strings.Contains(st.Why, want) {
+		t.Fatalf("why: %q", st.Why)
+	}
+}
