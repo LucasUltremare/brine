@@ -8,6 +8,10 @@ export interface MenuItem {
   icon?: IconName;
   danger?: boolean;
   hint?: string;
+  /** A second line under the label. */
+  desc?: string;
+  /** Marks the current choice with a check. */
+  checked?: boolean;
   onSelect: () => void;
 }
 
@@ -18,12 +22,15 @@ export function MenuButton({
   icon = "more",
   size = 30,
   header,
+  text,
 }: {
   label: string;
   items: (MenuItem | "sep")[];
   icon?: IconName;
   size?: number;
   header?: ReactNode;
+  /** Shows this text next to the icon, as a dropdown trigger instead of an icon button. */
+  text?: string;
 }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
@@ -67,8 +74,8 @@ export function MenuButton({
       <button
         ref={btn}
         type="button"
-        className="icon-btn"
-        style={{ width: size, height: size }}
+        className={text ? "btn sm" : "icon-btn"}
+        style={text ? undefined : { width: size, height: size }}
         aria-label={label}
         title={label}
         aria-haspopup="menu"
@@ -78,7 +85,8 @@ export function MenuButton({
           setOpen((o) => !o);
         }}
       >
-        <Icon name={icon} size={16} />
+        {text ? <span>{text}</span> : null}
+        <Icon name={icon} size={text ? 14 : 16} />
       </button>
       {open
         ? createPortal(
@@ -97,7 +105,8 @@ export function MenuButton({
                   <button
                     key={i}
                     type="button"
-                    role="menuitem"
+                    role={it.checked === undefined ? "menuitem" : "menuitemradio"}
+                    aria-checked={it.checked}
                     className={cn("menu-item", it.danger && "danger")}
                     onClick={() => {
                       setOpen(false);
@@ -105,8 +114,12 @@ export function MenuButton({
                     }}
                   >
                     {it.icon ? <Icon name={it.icon} size={15} /> : null}
-                    <span className="trunc flex-1">{it.label}</span>
+                    <span className="flex-1 min-w-0">
+                      <span className="trunc block">{it.label}</span>
+                      {it.desc ? <span className="sub block">{it.desc}</span> : null}
+                    </span>
                     {it.hint ? <span className="sub">{it.hint}</span> : null}
+                    {it.checked ? <Icon name="check" size={14} /> : null}
                   </button>
                 ),
               )}

@@ -110,6 +110,44 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// setDeviceRole switches a paired device between full access and view only.
+// A device cannot demote itself when it is the last one with full access.
+func (s *Server) setDeviceRole(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !strings.HasPrefix(id, "d-") || s.Auth == nil || s.Auth.Store == nil {
+		writeErr(w, store.ErrNotFound)
+		return
+	}
+	var req struct {
+		Role string `json:"role"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if req.Role != store.RoleView && req.Role != store.RoleFull {
+		writeErr(w, errors.Join(session.ErrBadRequest, errors.New("role must be full or view")))
+		return
+	}
+	me := IdentityFrom(r.Context())
+	prev, err := s.Auth.Store.SetDeviceRole(r.Context(), id, req.Role, me.DeviceID == id)
+	if errors.Is(err, store.ErrLastFull) {
+		err = errors.Join(session.ErrConflict, errors.New("this is the last device with full access, so it can't switch itself to view only"))
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if prev != req.Role && s.Orch != nil && s.Orch.Gate != nil {
+		s.Orch.Gate.Audit(r.Context(), store.AuditEntry{Actor: who(r), Action: "set_device_role", Target: id, Detail: prev + " → " + req.Role, Outcome: "ok"})
+	}
+	s.log("device role changed", "device", id, "role", req.Role, "by", me.Name)
+	if s.Hub != nil {
+		s.Hub.Publish("device.changed", map[string]string{"id": id, "role": req.Role})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // signOut forgets this browser. A paired device is revoked, so its token can
 // never be reused.
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {

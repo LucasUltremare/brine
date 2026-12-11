@@ -113,9 +113,37 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 	if shell != "" { // typing in a shell says nothing about the CLI's state
 		onEnter = func() {}
 	}
-	in := &inputWatch{Terminal: p, onEnter: onEnter, readOnly: IdentityFrom(ctx).ReadOnly}
+	in := &inputWatch{Terminal: p, onEnter: onEnter, readOnly: s.readOnlyCheck(ctx)}
 	_ = term.Bridge(bctx, conn, in, preamble)
 	s.log("terminal detached", "session", x.Name)
+}
+
+// roleRecheck is how long an open terminal trusts the role it last read.
+var roleRecheck = time.Second
+
+// readOnlyCheck tells whether the caller is view-only, asked again while the
+// terminal is open (cached for a second) so a role change applies at once.
+func (s *Server) readOnlyCheck(ctx context.Context) func() bool {
+	id := IdentityFrom(ctx)
+	if id.DeviceID == "" || s.Auth == nil || s.Auth.Store == nil {
+		return func() bool { return id.ReadOnly }
+	}
+	var mu sync.Mutex
+	var at time.Time
+	ro := id.ReadOnly
+	return func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Since(at) > roleRecheck {
+			at = time.Now()
+			if role, err := s.Auth.Store.DeviceRole(context.WithoutCancel(ctx), id.DeviceID); err == nil {
+				ro = role == store.RoleView
+			} else {
+				ro = true // revoked or unreadable: never let input through
+			}
+		}
+		return ro
+	}
 }
 
 // inputWatch reports submitted input (Enter) so a session that was done or
@@ -124,18 +152,18 @@ type inputWatch struct {
 	term.Terminal
 	onEnter  func()
 	last     time.Time
-	readOnly bool // a view-only device: keys and resizes are dropped
+	readOnly func() bool // a view-only device: keys and resizes are dropped
 }
 
 func (w *inputWatch) Resize(cols, rows int) error {
-	if w.readOnly {
+	if w.readOnly != nil && w.readOnly() {
 		return nil
 	}
 	return w.Terminal.Resize(cols, rows)
 }
 
 func (w *inputWatch) Write(b []byte) (int, error) {
-	if w.readOnly {
+	if w.readOnly != nil && w.readOnly() {
 		return len(b), nil
 	}
 	if bytes.IndexByte(b, '\r') >= 0 && time.Since(w.last) > time.Second {

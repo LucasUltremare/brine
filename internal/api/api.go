@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/logout", s.signOut)
 	mux.HandleFunc("POST /api/v1/pair/code", s.pairCode)
 	mux.HandleFunc("GET /api/v1/devices", s.listDevices)
+	mux.HandleFunc("PATCH /api/v1/devices/{id}", s.setDeviceRole)
 	mux.HandleFunc("DELETE /api/v1/devices/{id}", s.revokeDevice)
 	mux.HandleFunc("GET /api/v1/update", s.getUpdate)
 	mux.HandleFunc("POST /api/v1/update/check", s.checkUpdate)

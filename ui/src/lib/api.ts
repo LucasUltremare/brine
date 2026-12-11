@@ -236,6 +236,7 @@ export const api = {
   pairCode: (base?: string, role: DeviceRole = "full") =>
     call<PairCode>("POST", "/api/v1/pair/code", base ? { base, role } : { role }),
   devices: () => call<{ devices: Device[]; current?: string }>("GET", "/api/v1/devices"),
+  setDeviceRole: (d: string, role: DeviceRole) => call<void>("PATCH", `/api/v1/devices/${id(d)}`, { role }),
   revokeDevice: (d: string) => call<void>("DELETE", `/api/v1/devices/${id(d)}`),
 
   sessions: (stats = false) => call<Session[]>("GET", `/api/v1/sessions${stats ? "?stats=1" : ""}`),

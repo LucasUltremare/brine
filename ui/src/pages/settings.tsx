@@ -12,6 +12,7 @@ import {
   type Settings,
   type Usage,
 } from "../lib/api";
+import { roleBlocked } from "../lib/devices";
 import { useFeed, useFeedEvent } from "../lib/feed";
 import {
   chime,
@@ -29,6 +30,7 @@ import { shortCommit, updates, useUpdate } from "../lib/update";
 import { AccountsPanel } from "../components/accounts";
 import { AgentPanel } from "../components/agent";
 import { ConfirmSheet } from "../components/dialogs";
+import { MenuButton } from "../components/menu";
 import { Icon, type IconName } from "../components/icons";
 import { AppShell, PageTitle } from "../components/shell";
 import { Switch } from "../components/status";
@@ -213,6 +215,7 @@ function DevicesTab({ onError }: { onError: (m: string) => void }) {
       .catch(() => {});
   }, [loadDevices]); // the first code only; later ones come from the buttons
   useFeedEvent("device.revoked", loadDevices);
+  useFeedEvent("device.changed", loadDevices);
   useFeedEvent("network.changed", () => void newCode(base));
 
   const reachable = code?.addresses.filter((a) => a.kind !== "local") ?? [];
@@ -376,9 +379,42 @@ function DevicesTab({ onError }: { onError: (m: string) => void }) {
                 }
                 sub={`Paired ${ago(d.created_at)} · last seen ${ago(d.last_seen_at)}`}
                 right={
-                  <button type="button" className="btn sm danger" onClick={() => setRevoking(d)}>
-                    {d.id === devices.current ? "Sign out" : "Revoke"}
-                  </button>
+                  me?.read_only ? null : (
+                    <MenuButton
+                      label={`Access for ${d.name}`}
+                      icon="chev-d"
+                      text={(d.role ?? "full") === "view" ? "View only" : "Full access"}
+                      items={[
+                        ...(["full", "view"] as const).map((r) => {
+                          const blocked = roleBlocked(devices.devices, d, devices.current, r);
+                          return {
+                            label: r === "full" ? "Full access" : "View only",
+                            desc:
+                              r === "full"
+                                ? "Open terminals, type, approve, publish"
+                                : "Watch sessions and output. No typing, no approvals",
+                            checked: (d.role ?? "full") === r,
+                            hint: blocked ?? undefined,
+                            onSelect: () => {
+                              if (blocked) return onError(`${blocked}. Give another device full access first.`);
+                              if ((d.role ?? "full") === r) return;
+                              api
+                                .setDeviceRole(d.id, r)
+                                .then(loadDevices)
+                                .catch((e: Error) => onError(e.message));
+                            },
+                          };
+                        }),
+                        "sep" as const,
+                        {
+                          label: d.id === devices.current ? "Sign out" : "Revoke",
+                          desc: d.id === devices.current ? "Signs this device out" : "Signs this device out at once",
+                          danger: true,
+                          onSelect: () => setRevoking(d),
+                        },
+                      ]}
+                    />
+                  )
                 }
               />
             </li>

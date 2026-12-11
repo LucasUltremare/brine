@@ -87,6 +87,50 @@ func (s *Store) RevokeDevice(ctx context.Context, id string) error {
 	return affected(s.db.ExecContext(ctx, `UPDATE devices SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, time.Now().UnixMilli(), id))
 }
 
+// ErrLastFull is returned when a change would leave no device with full access.
+var ErrLastFull = errors.New("this is the last device with full access")
+
+// DeviceRole returns an active device's role.
+func (s *Store) DeviceRole(ctx context.Context, id string) (string, error) {
+	var role string
+	err := s.db.QueryRowContext(ctx, `SELECT role FROM devices WHERE id=? AND revoked_at IS NULL`, id).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return role, err
+}
+
+// SetDeviceRole changes an active device's role and returns the previous one.
+// With keepFull, demoting the device is refused (ErrLastFull) when no other
+// active device has full access. The check and the update are one statement,
+// so two devices cannot demote each other at the same time.
+func (s *Store) SetDeviceRole(ctx context.Context, id, role string, keepFull bool) (prev string, err error) {
+	if role != RoleFull && role != RoleView {
+		return "", errors.New("unknown role")
+	}
+	prev, err = s.DeviceRole(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	guard := 0
+	if keepFull && role == RoleView {
+		guard = 1
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE devices SET role=? WHERE id=? AND revoked_at IS NULL
+		AND (?=0 OR EXISTS(SELECT 1 FROM devices WHERE id<>? AND revoked_at IS NULL AND role=?))`,
+		role, id, guard, id, RoleFull)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if _, err := s.DeviceRole(ctx, id); err != nil {
+			return "", err // revoked meanwhile
+		}
+		return "", ErrLastFull
+	}
+	return prev, nil
+}
+
 // AddPairingCode stores a code's HMAC with its expiry and the role the
 // device will get, and prunes old codes.
 func (s *Store) AddPairingCode(ctx context.Context, codeHMAC []byte, expires time.Time, role string) error {
