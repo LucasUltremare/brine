@@ -2,7 +2,7 @@
 
 Built 2026-12-11. "Ask Brine" is now a chat with Brine itself, with a **Chat** tab and a
 **Shell** tab. Before this, "Ask Brine" opened a terminal running a coding CLI wired to
-Brine's MCP ([phase-4-results.md](phase-4-results.md)). That terminal still works
+Brine's MCP (`internal/orch`). That terminal still works
 (`brine ask`), but the UI now opens the chat.
 
 ## What it is

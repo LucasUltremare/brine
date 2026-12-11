@@ -8,7 +8,8 @@ uses your own CLI subscriptions and everything stays on your computer.
 Brine is part of the Saltbe family. The optional Saltbe account (Cloud, Team) is reached
 only over HTTP and is off unless configured; without it every feature works locally.
 
-License: [AGPL-3.0](LICENSE). Design notes: [docs/](docs/phase-0-plan.md).
+License: [AGPL-3.0](LICENSE). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security
+reports: [SECURITY.md](SECURITY.md). UI mockups: [docs/design/](docs/design).
 
 ## Layout
 
@@ -33,7 +34,7 @@ scripts/           get-release.sh (install a release), get.sh / install.sh (from
 image/             brine-base Dockerfile, tmux.conf, and the CLIs' system settings (hooks)
 ui/                the web UI (Vite, React, Tailwind, xterm.js), embedded into the binary
 desktop/           the desktop app (Electron: window and menu bar icon)
-docs/              design notes, phase results and the UI mockups
+docs/              design notes and the UI mockups
 ```
 
 ## Install
@@ -48,9 +49,7 @@ It downloads the `brine` release for your system, checks it against the release'
 `SHA256SUMS`, pulls the session image of the same version, and on Linux with systemd runs
 Brine as a user service that starts at login. No compiler is needed, and it never uses
 sudo. Run it again to update. Options: `sh -s -- --version X.Y.Z`, `--prefix DIR`,
-`--runtime podman|docker`, `--no-service`. While the repository is private, sign in with
-`gh auth login` and pipe the script from
-`gh api -H "Accept: application/vnd.github.raw" repos/LucasUltremare/brine/contents/scripts/get-release.sh`.
+`--runtime podman|docker`, `--no-service`.
 
 Releases are made by `.github/workflows/release.yml` for every `vX.Y.Z` tag: binaries for
 Linux and macOS (amd64, arm64) and the session image `ghcr.io/lucasultremare/brine-base`.
@@ -66,8 +65,7 @@ missing build tools with Homebrew on macOS (on Ubuntu/Debian with `sh -s -- --in
 git, Go, Node 24, pnpm, Docker Engine), and runs `install.sh`.
 
 **Windows** runs Brine inside WSL2 (Linux), and you use it in the Windows browser. In
-PowerShell (while the repository is private, download `scripts/get.ps1` and run it with
-`powershell -ExecutionPolicy Bypass -File get.ps1`):
+PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.ps1 | iex
@@ -86,8 +84,7 @@ what changed and updates with one click; `brine update` does the same from a ter
 (`--check` only looks). An update fetches the branch into `~/.local/share/brine-src`, runs
 the new `install.sh` (UI, binary, session image), and restarts the daemon on the new
 binary in place. Sessions are containers, so they keep running. A source with local changes
-is never overwritten: the update stops and says so. A private repository is reached with the
-GitHub CLI's sign-in (`gh auth login`), as the install did. Installs from before updates
+is never overwritten: the update stops and says so. Installs from before updates
 existed need the install command once more; after that, updates come from Brine itself.
 This is for source installs; a release install updates by running `get-release.sh` again.
 

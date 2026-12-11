@@ -2,7 +2,7 @@
 
 Date: 2026-12-11. Status: **proposal, not built**. Mockups: [design/autopilot.html](design/autopilot.html),
 [design/phone-autopilot.html](design/phone-autopilot.html). Builds on the autonomy modes
-from [phase-4-results.md](phase-4-results.md) (`internal/orch/gate.go`).
+from the approval gate (`internal/orch/gate.go`).
 
 ## What the mockup asks for
 
