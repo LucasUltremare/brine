@@ -39,7 +39,9 @@ docs/              design notes and the UI mockups
 
 ## Install
 
-One command (Linux, macOS). It needs Podman (Linux) or Docker, Colima or OrbStack (macOS):
+One command (Linux, macOS). It needs a container runtime: **Podman** (recommended on Linux
+and WSL; rootless, no daemon) or, on macOS, Docker Desktop, Colima or OrbStack. Docker on
+Linux works too, but Podman is what Brine is tested with:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get-release.sh | sh
@@ -62,7 +64,7 @@ curl -fsSL https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/g
 
 It gets the source into `~/.local/share/brine-src` (running it again updates), installs
 missing build tools with Homebrew on macOS (on Ubuntu/Debian with `sh -s -- --install-deps`:
-git, Go, Node 24, pnpm, Docker Engine), and runs `install.sh`.
+git, Go, Node 24, pnpm, Podman), and runs `install.sh`.
 
 **Windows** runs Brine inside WSL2 (Linux), and you use it in the Windows browser. In
 PowerShell:
@@ -73,9 +75,8 @@ irm https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.ps1 
 
 It installs WSL with Ubuntu when missing (administrator rights, maybe a restart, then run it
 again), runs `get.sh --install-deps` inside Ubuntu and starts `brine`. Keep projects inside
-WSL (for example `~/code`), not on `/mnt/c`: the Windows disk is slow from Linux. Docker
-Engine inside WSL is the recommended runtime; with it, the Brine agent reaches Brine's MCP on
-the `docker0` bridge. A native Windows build is not available (the terminal needs ConPTY).
+WSL (for example `~/code`), not on `/mnt/c`: the Windows disk is slow from Linux. Rootless
+Podman inside WSL is the recommended runtime (the installer sets it up). A native Windows build is not available (the terminal needs ConPTY).
 
 ### Updates
 

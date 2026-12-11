@@ -6,13 +6,13 @@
 #
 #   powershell -ExecutionPolicy Bypass -File get.ps1
 #
-# Brine runs on Linux, so on Windows it runs inside WSL2 (as Docker and Podman
+# Brine runs on Linux, so on Windows it runs inside WSL2 (as Podman and Docker
 # do too) and you use it in the Windows browser. This script:
 #   1. installs WSL with Ubuntu when it is missing (asks for administrator
 #      rights; Windows may need a restart, and Ubuntu asks you to create a user
 #      the first time; then run this again);
 #   2. inside Ubuntu, runs get.sh --install-deps: git, Go, Node 24, pnpm and
-#      Docker Engine, then builds and installs Brine and its session image;
+#      Podman, then builds and installs Brine and its session image;
 #   3. opens Ubuntu running `brine`, which opens Brine in your browser.
 #
 # BRINE_WSL_DISTRO picks another distribution (default: Ubuntu).
@@ -65,9 +65,6 @@ sh /tmp/brine-get.sh --install-deps
   # read from the terminal, not from a pipe.
   & wsl.exe -d $distro -- bash -lc "echo $b64 | base64 -d > /tmp/brine-win.sh && bash /tmp/brine-win.sh"
   if ($LASTEXITCODE -ne 0) { throw "The install inside $distro failed (see above)." }
-
-  # A fresh Docker install only applies its group to new sessions.
-  & wsl.exe --terminate $distro | Out-Null
 
   Say 'Starting Brine'
   Start-Process -FilePath wsl.exe -ArgumentList @('-d', $distro, '--', 'bash', '-lc', 'brine; exec bash')

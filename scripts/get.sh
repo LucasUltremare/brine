@@ -11,7 +11,7 @@
 #
 # It gets the source (git clone, or pull when already there), installs the
 # build tools with Homebrew on macOS when they are missing (on Ubuntu/Debian
-# and WSL, with --install-deps: apt, Node from nodejs.org, Docker Engine), runs
+# and WSL, with --install-deps: apt, Node from nodejs.org, Podman), runs
 # scripts/install.sh: builds the UI and `brine` into ~/.local/bin and the
 # session image with your container runtime. Options after `sh -s --` go to
 # install.sh (for example: | sh -s -- --no-image).
@@ -36,8 +36,8 @@ have() {
 }
 
 # Ubuntu/Debian (also WSL): git and Go from apt, Node 24 from nodejs.org
-# (checksum checked) into ~/.local, pnpm through corepack, Docker Engine from
-# Docker's own install script. Asks for sudo.
+# (checksum checked) into ~/.local, pnpm through corepack, rootless Podman from
+# apt. Asks for sudo.
 install_deps_linux() {
   have apt-get || die "--install-deps works on Debian and Ubuntu (apt). Install git, Go 1.21+, Node 24+, pnpm and Podman or Docker yourself."
   say "Installing git and Go with apt (sudo)"
@@ -73,12 +73,9 @@ install_deps_linux() {
   fi
 
   if ! have docker && ! have podman; then
-    say "Installing Docker Engine (Docker's install script, sudo)"
-    curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
-    sudo sh /tmp/get-docker.sh >/dev/null
-    sudo usermod -aG docker "$(id -un)"
-    sudo systemctl enable --now docker 2>/dev/null || sudo service docker start || true
-    need_relogin=1
+    # Rootless: no daemon, no group, nothing running as root.
+    say "Installing Podman with apt (sudo)"
+    sudo apt-get install -y -qq podman uidmap slirp4netns >/dev/null
   fi
 }
 
@@ -88,7 +85,6 @@ main() {
   src="${BRINE_SRC:-${XDG_DATA_HOME:-$HOME/.local/share}/brine-src}"
   ref="${BRINE_REF:-main}"
   os=$(uname -s)
-  need_relogin=0
   deps=0
   rest="" # the other options are install.sh's
   for a in "$@"; do
@@ -152,19 +148,8 @@ main() {
     fi
   fi
 
-  if [ "$need_relogin" = 1 ]; then
-    # This shell is not in the docker group yet: build the image with sudo.
-    # shellcheck disable=SC2086
-    sh "$src/scripts/install.sh" --no-image $rest
-    case " $rest " in *" --no-image "*) ;; *)
-      say "Building the session image (sudo docker, a few minutes)"
-      sudo docker build -f "$src/image/Dockerfile" -t brine-base:dev "$src" ;;
-    esac
-    say "Docker was just installed: open a new terminal (on Windows: run 'wsl --shutdown' in PowerShell, then reopen Ubuntu) before running brine."
-  else
-    # shellcheck disable=SC2086
-    sh "$src/scripts/install.sh" $rest
-  fi
+  # shellcheck disable=SC2086
+  sh "$src/scripts/install.sh" $rest
 }
 
 main "$@"
