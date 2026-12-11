@@ -14,6 +14,7 @@ import (
 
 	"github.com/LucasUltremare/brine/internal/events"
 	"github.com/LucasUltremare/brine/internal/session"
+	"github.com/LucasUltremare/brine/internal/store"
 	"github.com/LucasUltremare/brine/internal/term"
 )
 
@@ -64,7 +65,18 @@ func intParam(r *http.Request, k string, d int) int {
 // terminal attaches the caller to a session's tmux over WebSocket.
 func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	x, bin, args, env, err := s.M.AttachCommand(ctx, r.PathValue("id"))
+	shell := r.URL.Query().Get("shell")
+	var (
+		x         store.Session
+		bin       string
+		args, env []string
+		err       error
+	)
+	if shell != "" {
+		x, bin, args, env, err = s.M.ShellAttachCommand(ctx, r.PathValue("id"), shell)
+	} else {
+		x, bin, args, env, err = s.M.AttachCommand(ctx, r.PathValue("id"))
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -77,8 +89,11 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 
 	cols, rows := term.ClampSize(intParam(r, "cols", 80), intParam(r, "rows", 24))
 	var preamble []byte
-	if hist, err := s.M.History(ctx, x, historyLines); err == nil {
-		preamble = term.HistoryPreamble(hist, rows)
+	// An extra shell has no CLI history to replay: tmux redraws its screen.
+	if shell == "" {
+		if hist, err := s.M.History(ctx, x, historyLines); err == nil {
+			preamble = term.HistoryPreamble(hist, rows)
+		}
 	}
 	p, err := term.Start(bin, args, env, cols, rows)
 	if err != nil {
@@ -94,8 +109,11 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 	s.log("terminal attached", "session", x.Name)
 	bctx, cancel := LongLived(r)
 	defer cancel()
-	in := &inputWatch{Terminal: p, onEnter: func() { s.M.MarkInput(context.WithoutCancel(ctx), x) },
-		readOnly: IdentityFrom(ctx).ReadOnly}
+	onEnter := func() { s.M.MarkInput(context.WithoutCancel(ctx), x) }
+	if shell != "" { // typing in a shell says nothing about the CLI's state
+		onEnter = func() {}
+	}
+	in := &inputWatch{Terminal: p, onEnter: onEnter, readOnly: IdentityFrom(ctx).ReadOnly}
 	_ = term.Bridge(bctx, conn, in, preamble)
 	s.log("terminal detached", "session", x.Name)
 }
@@ -193,4 +211,43 @@ func (s *Server) eventsWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// listShells: GET /api/v1/sessions/{id}/shells
+func (s *Server) listShells(w http.ResponseWriter, r *http.Request) {
+	_, ids, err := s.M.Shells(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if ids == nil {
+		ids = []string{}
+	}
+	writeJSON(w, 200, map[string]any{"shells": ids, "max": session.MaxShells})
+}
+
+// openShell: POST /api/v1/sessions/{id}/shells
+func (s *Server) openShell(w http.ResponseWriter, r *http.Request) {
+	x, id, err := s.M.OpenShell(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if s.Orch != nil {
+		s.Orch.Gate.Audit(r.Context(), store.AuditEntry{Actor: who(r), Action: "open_shell", Target: x.Name, Detail: id, Outcome: "ok"})
+	}
+	writeJSON(w, 201, map[string]string{"id": id})
+}
+
+// closeShell: DELETE /api/v1/sessions/{id}/shells/{shell}
+func (s *Server) closeShell(w http.ResponseWriter, r *http.Request) {
+	x, err := s.M.CloseShell(r.Context(), r.PathValue("id"), r.PathValue("shell"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if s.Orch != nil {
+		s.Orch.Gate.Audit(r.Context(), store.AuditEntry{Actor: who(r), Action: "close_shell", Target: x.Name, Detail: r.PathValue("shell"), Outcome: "ok"})
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

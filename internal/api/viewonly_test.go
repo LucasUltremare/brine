@@ -54,6 +54,8 @@ func TestViewOnlyDevice(t *testing.T) {
 	}
 	for _, c := range []struct{ m, p string }{
 		{"POST", "/api/v1/sessions"},
+		{"POST", "/api/v1/sessions/one/shells"},
+		{"DELETE", "/api/v1/sessions/one/shells/sh-1"},
 		{"POST", "/api/v1/pair/code"},
 		{"DELETE", "/api/v1/devices/d-x"},
 		{"PATCH", "/api/v1/settings"},

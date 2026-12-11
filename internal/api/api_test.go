@@ -103,6 +103,12 @@ func TestAPIStatusCodes(t *testing.T) {
 		{"GET", "/api/v1/sessions/one/screen", "", 200},
 		{"GET", "/api/v1/sessions/ghost", "", 404},
 		{"POST", "/api/v1/sessions/one/resume", "", 409},
+		{"GET", "/api/v1/sessions/one/shells", "", 200},
+		{"POST", "/api/v1/sessions/one/shells", "", 201},
+		{"DELETE", "/api/v1/sessions/one/shells/sh-1", "", 204},
+		{"DELETE", "/api/v1/sessions/one/shells/main", "", 400}, // only extra shells can be closed
+		{"DELETE", "/api/v1/sessions/one/shells/-t", "", 400},
+		{"GET", "/api/v1/sessions/ghost/shells", "", 404},
 		{"POST", "/api/v1/sessions/one/explode", "", 400},
 		{"DELETE", "/api/v1/sessions/one", "", 400}, // purge must be explicit
 		{"DELETE", "/api/v1/sessions/one?purge=yes", "", 400},

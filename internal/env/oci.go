@@ -435,3 +435,15 @@ func RuntimeEnv() []string {
 	}
 	return out
 }
+
+// RetargetAttach points the tmux target (-t) of an AttachCommand at another
+// tmux session, for the extra shells. Args without a target are returned as is.
+func RetargetAttach(args []string, target string) []string {
+	out := append([]string(nil), args...)
+	for i := 0; i+1 < len(out); i++ {
+		if out[i] == "-t" {
+			out[i+1] = target
+		}
+	}
+	return out
+}

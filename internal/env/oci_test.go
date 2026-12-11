@@ -205,3 +205,18 @@ func TestHostLoopbackOnlyForRootlessPodman(t *testing.T) {
 		t.Fatalf("plain session got a network option: %v", a)
 	}
 }
+
+func TestRetargetAttach(t *testing.T) {
+	o := NewOCI("/usr/bin/podman", true, &fakeRunner{}, nil)
+	_, args, _, _ := o.AttachCommand("brine-s-0123456789ab")
+	got := RetargetAttach(args, "=sh-2")
+	if !strings.HasSuffix(strings.Join(got, " "), "attach-session -t =sh-2") {
+		t.Errorf("not retargeted: %v", got)
+	}
+	if !strings.HasSuffix(strings.Join(args, " "), "attach-session -t main") {
+		t.Errorf("the original args changed: %v", args)
+	}
+	if got := RetargetAttach([]string{"-c", "cat"}, "x"); len(got) != 2 || got[1] != "cat" {
+		t.Errorf("args without a target changed: %v", got)
+	}
+}
