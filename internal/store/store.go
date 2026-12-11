@@ -133,6 +133,32 @@ var migrations = []string{
 		created_at INTEGER NOT NULL
 	);
 	CREATE INDEX chat_messages_thread ON chat_messages(thread_id, created_at);`,
+
+	// Autopilot: the plan, and what the audit log needs for the digest and Undo.
+	`CREATE TABLE plans (
+		id         TEXT PRIMARY KEY,
+		title      TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		active     INTEGER NOT NULL DEFAULT 1
+	);
+	CREATE TABLE plan_steps (
+		plan_id    TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+		position   INTEGER NOT NULL,
+		text       TEXT NOT NULL,
+		session    TEXT NOT NULL DEFAULT '',
+		state      TEXT NOT NULL DEFAULT 'todo',
+		note       TEXT NOT NULL DEFAULT '',
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (plan_id, position)
+	);
+	ALTER TABLE audit ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+	ALTER TABLE audit ADD COLUMN step INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE audit ADD COLUMN session_id TEXT NOT NULL DEFAULT '';
+	ALTER TABLE audit ADD COLUMN checkpoint TEXT NOT NULL DEFAULT '';
+	ALTER TABLE audit ADD COLUMN prompt TEXT NOT NULL DEFAULT '';
+	ALTER TABLE audit ADD COLUMN answer TEXT NOT NULL DEFAULT '';
+	CREATE INDEX audit_kind ON audit(kind, at);
+	CREATE INDEX audit_session ON audit(session_id, kind);`,
 }
 
 // Open opens (and migrates) the database at path.

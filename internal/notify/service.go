@@ -182,6 +182,8 @@ func actionLabel(a string) string {
 		return "start a session"
 	case "send_input":
 		return "type into a session"
+	case "set_plan":
+		return "replace the plan"
 	}
 	if a == "" {
 		return "do something"

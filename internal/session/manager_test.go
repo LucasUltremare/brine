@@ -29,6 +29,8 @@ type fakeBackend struct {
 	stdins    []string
 	failExec  bool
 	failStart bool
+	// run, when set, answers an exec instead (nil: the default answer).
+	run func(argv []string) *execx.Result
 }
 
 func newFake() *fakeBackend {
@@ -61,6 +63,11 @@ func (f *fakeBackend) Exec(_ context.Context, name string, argv []string, o env.
 	f.stdins = append(f.stdins, string(in))
 	if f.failExec {
 		return execx.Result{Code: 1, Stderr: []byte("boom")}, nil
+	}
+	if f.run != nil {
+		if r := f.run(argv); r != nil {
+			return *r, nil
+		}
 	}
 	if len(argv) == 2 && argv[0] == "printenv" {
 		return execx.Result{Stdout: []byte(f.specs[name].Env[argv[1]] + "\n")}, nil

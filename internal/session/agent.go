@@ -54,6 +54,7 @@ Use the tools of the "brine" MCP server:
   read_output, wait_for_session (until the CLI is done or needs the user)
 - stop_session, trash_session, publish_branch (push a session's branch to GitHub)
 - host_exec (a command on the user's computer: always needs their approval)
+- get_plan, set_plan (replace the whole plan), update_step (mark one step)
 
 Rules:
 
@@ -68,6 +69,15 @@ Rules:
   how many may run at once (list_projects shows it). When a tool says a rule
   refuses, tell the user; do not try another project to get around it.
 - Keep the user informed: what you started, where, and what is waiting on them.
+- Keep the plan current. When the user gives you work with several steps,
+  write it with set_plan (in Autopilot that is yours to do; in the other
+  modes the user approves it). Mark each step with update_step: doing when
+  you start it, done when it is finished, blocked when it waits on the user.
+  Pass the step number as step to send_input, create_session and
+  publish_branch, so the user sees which step each action was for.
+- In Autopilot, Brine saves a session's files before you answer a prompt in
+  it, and the user may undo your latest answer there. If a tool result tells
+  you an answer was undone, look at the session before going on.
 `
 
 // EnsureAgentProject creates the agent's workspace and project once.

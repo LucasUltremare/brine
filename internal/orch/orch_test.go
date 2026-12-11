@@ -55,6 +55,9 @@ func (f *fake) Exec(_ context.Context, name string, argv []string, o env.ExecOpt
 	if len(argv) > 1 && argv[1] == "capture" {
 		return execx.Result{Stdout: []byte("line1\nline2\n> ready\n")}, nil
 	}
+	if len(argv) > 3 && argv[0] == "sh" && argv[3] == "brine-checkpoint" {
+		return execx.Result{Stdout: []byte(strings.Repeat("c", 40) + " " + strings.Repeat("d", 40) + "\n")}, nil
+	}
 	return execx.Result{}, nil
 }
 func (f *fake) set(n, st string) error {
@@ -275,7 +278,7 @@ func TestMCP(t *testing.T) {
 		t.Fatalf("unknown method: %v", unk)
 	}
 	_, list := rpc(t, r, ext, "tools/list", nil)
-	if n := len(list["result"].(map[string]any)["tools"].([]any)); n != 13 {
+	if n := len(list["result"].(map[string]any)["tools"].([]any)); n != 16 {
 		t.Fatalf("tools: %d", n)
 	}
 

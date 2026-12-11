@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,6 +28,8 @@ type Orchestrator struct {
 	// Publish pushes a session's branch (publish.go); nil disables it.
 	Publisher *Publisher
 	Log       *slog.Logger
+
+	noticeMu sync.Mutex
 }
 
 // Caller is who calls a tool: "mcp" (a token from `brine mcp`) or an agent
@@ -61,6 +64,7 @@ var readOnly = map[string]any{"readOnlyHint": true}
 // Tools lists the tools in a stable order.
 func (o *Orchestrator) Tools() []Tool {
 	sess := str("Session name or id")
+	step := num("The plan step this is for (see get_plan), if any")
 	return []Tool{
 		{Name: "list_projects", Description: "List the git projects sessions can be created in, with the user's rules for each: sessions \"ask\" (starting one always needs the user's approval) or \"never\" (not allowed), and max_running (how many sessions you may have running there at once).",
 			InputSchema: obj(map[string]any{}), Annotations: readOnly, run: o.listProjects},
@@ -77,6 +81,7 @@ func (o *Orchestrator) Tools() []Tool {
 				"project": str("Project name (see list_projects)"),
 				"cli":     map[string]any{"type": "string", "enum": []string{"claude", "codex", "gemini", "antigravity", "shell"}},
 				"name":    str("Optional session name (lowercase letters, digits, dashes)"),
+				"step":    step,
 			}, "project", "cli"), run: o.createSession},
 		{Name: "read_output", Description: "The session's screen and recent scrollback, as plain text.",
 			InputSchema: obj(map[string]any{"session": sess, "lines": num("How many lines from the bottom (default 80, max 200)")}, "session"),
@@ -87,6 +92,7 @@ func (o *Orchestrator) Tools() []Tool {
 				"text":    str("Text to paste (may be empty when only pressing keys)"),
 				"enter":   map[string]any{"type": "boolean", "description": "Press Enter after the text (default true)"},
 				"keys":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "tmux key names: Enter, Escape, Tab, Up, Down, Left, Right, BSpace, Space, C-c, single letters or digits"},
+				"step":    step,
 			}, "session"), run: o.sendInput},
 		{Name: "wait_for_session", Description: "Wait until the session's CLI is done with its turn or needs the user (or the timeout passes). Returns the state and the last lines of the screen.",
 			InputSchema: obj(map[string]any{"session": sess, "timeout_seconds": num("Default 50, max 120. If it is still working, call again")}, "session"),
@@ -96,13 +102,34 @@ func (o *Orchestrator) Tools() []Tool {
 		{Name: "trash_session", Description: "Move a session to the trash (the user can restore it). Permanent deletion is only for the user.",
 			InputSchema: obj(map[string]any{"session": sess}, "session"), run: o.trashSession},
 		{Name: "publish_branch", Description: "Push a session's commits to the project's GitHub repository, on the session's branch (or `to`). Needs the GitHub sign-in in Brine. Never force-pushes.",
-			InputSchema: obj(map[string]any{"session": sess, "to": str("Target branch (default: the session's own branch)")}, "session"), run: o.publishBranch},
+			InputSchema: obj(map[string]any{"session": sess, "to": str("Target branch (default: the session's own branch)"), "step": step}, "session"), run: o.publishBranch},
 		{Name: "host_exec", Description: "Run a shell command on the computer running Brine (outside any container). Always needs the user's approval. Prefer sessions for coding.",
 			InputSchema: obj(map[string]any{
 				"command":         str("Shell command (sh -c)"),
 				"project":         str("Run in this project's folder (default: the home folder)"),
 				"timeout_seconds": num("Default 60, max 600"),
 			}, "command"), run: o.hostExec},
+		{Name: "get_plan", Description: "The plan you follow: its title and numbered steps, each with its state (todo, doing, blocked, done), session and note. Also the autonomy mode.",
+			InputSchema: obj(map[string]any{}), Annotations: readOnly, run: o.getPlan},
+		{Name: "set_plan", Description: "Replace the whole plan with a new title and steps (1 to 50, in order). In Autopilot this is yours to do; in the other modes it waits for the user's approval. To mark progress use update_step instead.",
+			InputSchema: obj(map[string]any{
+				"title": str("Short title, e.g. \"Billing revamp\""),
+				"steps": map[string]any{"type": "array", "minItems": 1, "maxItems": store.PlanStepsMax, "description": "The steps, in order", "items": map[string]any{
+					"type": "object", "additionalProperties": false, "required": []string{"text"},
+					"properties": map[string]any{
+						"text":    str("What the step does, in one line"),
+						"session": str("The session doing it, if any"),
+						"state":   stateSchema,
+					},
+				}},
+			}, "title", "steps"), run: o.setPlan},
+		{Name: "update_step", Description: "Mark a plan step: its state (doing when you start it, done when finished, blocked when it waits on the user), the session doing it, and a short note. Never needs approval.",
+			InputSchema: obj(map[string]any{
+				"step":    num("Step number, from 1"),
+				"state":   stateSchema,
+				"session": str("The session doing it"),
+				"note":    str("A short note, e.g. why it is blocked"),
+			}, "step"), run: o.updateStep},
 	}
 }
 
@@ -113,7 +140,12 @@ func (o *Orchestrator) Call(ctx context.Context, c Caller, name string, args jso
 			if len(args) == 0 || string(args) == "null" {
 				args = json.RawMessage("{}")
 			}
-			return t.run(ctx, c, args)
+			out, err := t.run(ctx, c, args)
+			if err == nil {
+				// What the agent must hear about (an answer the user undid).
+				out = o.takeNotices(ctx) + out
+			}
+			return out, err
 		}
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
@@ -136,8 +168,9 @@ func asJSON(v any) (string, error) {
 	return string(b), err
 }
 
-// gated runs fn after the gate lets it through, and logs the outcome.
-func (o *Orchestrator) gated(ctx context.Context, c Caller, r Request, fn func() (string, error)) (string, error) {
+// gated runs fn after the gate lets it through ("auto" or "approved"), and
+// logs the outcome. fn may add to the audit entry (an answer's checkpoint).
+func (o *Orchestrator) gated(ctx context.Context, c Caller, r Request, fn func(how string, e *store.AuditEntry) (string, error)) (string, error) {
 	r.Actor = c.Actor
 	how, err := o.Gate.Check(ctx, r)
 	if err != nil {
@@ -147,14 +180,15 @@ func (o *Orchestrator) gated(ctx context.Context, c Caller, r Request, fn func()
 		}
 		return "", err
 	}
-	out, err := fn()
-	outcome := how
+	e := store.AuditEntry{Actor: c.Actor, Action: r.Action, Target: r.Target, Detail: r.Summary, Kind: r.Kind, Step: r.Step}
+	out, err := fn(how, &e)
+	e.Outcome = how
 	if err != nil {
-		outcome += ", failed: " + err.Error()
+		e.Outcome += ", failed: " + err.Error()
 	} else {
-		outcome += ", ok"
+		e.Outcome += ", ok"
 	}
-	o.Gate.Audit(ctx, store.AuditEntry{Actor: c.Actor, Action: r.Action, Target: r.Target, Detail: r.Summary, Outcome: outcome})
+	o.Gate.Audit(ctx, e)
 	return out, err
 }
 
@@ -331,6 +365,7 @@ func (o *Orchestrator) hostInfo(ctx context.Context, _ Caller, _ json.RawMessage
 func (o *Orchestrator) createSession(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
 	var a struct {
 		Project, CLI, Name string
+		Step               int `json:"step"`
 	}
 	if err := decode(args, &a); err != nil {
 		return "", err
@@ -338,7 +373,7 @@ func (o *Orchestrator) createSession(ctx context.Context, c Caller, args json.Ra
 	if a.Project == session.AgentProject {
 		return "", errors.New("sessions cannot be created in the Brine agent's own project")
 	}
-	r := Request{Action: "create_session", Target: a.Project, Risk: RiskAct, Args: a,
+	r := Request{Action: "create_session", Target: a.Project, Risk: RiskAct, Args: a, Kind: store.KindStart, Step: a.Step,
 		Summary: fmt.Sprintf("Start a %s session in %s", a.CLI, a.Project)}
 	// The project's rules (gate.go). An unknown project is left to Create.
 	if p, err := o.M.Store().Project(ctx, a.Project); err == nil {
@@ -354,7 +389,7 @@ func (o *Orchestrator) createSession(ctx context.Context, c Caller, args json.Ra
 		_, err := o.Gate.CheckProject(ctx, p.ID, p.Name, startedByOrch(list, p.ID))
 		return err
 	}
-	return o.gated(ctx, c, r, func() (string, error) {
+	return o.gated(ctx, c, r, func(string, *store.AuditEntry) (string, error) {
 		x, _, err := o.M.Create(ctx, session.CreateRequest{Project: a.Project, CLI: a.CLI, Name: a.Name, CreatedBy: "orchestrator", WaitReady: true, Guard: guard})
 		if err != nil {
 			return "", err
@@ -405,6 +440,7 @@ func (o *Orchestrator) sendInput(ctx context.Context, c Caller, args json.RawMes
 		Text    string   `json:"text"`
 		Enter   *bool    `json:"enter"`
 		Keys    []string `json:"keys"`
+		Step    int      `json:"step"`
 	}
 	if err := decode(args, &a); err != nil {
 		return "", err
@@ -427,9 +463,30 @@ func (o *Orchestrator) sendInput(ctx context.Context, c Caller, args json.RawMes
 	if len(preview) > 300 {
 		preview = preview[:300] + "…"
 	}
-	r := Request{Action: "send_input", Target: x.Name, Risk: RiskAct, Args: a,
+	r := Request{Action: "send_input", Target: x.Name, Risk: RiskAct, Args: a, Step: a.Step,
 		Summary: fmt.Sprintf("Type into %s: %q then %v", x.Name, preview, keys)}
-	return o.gated(ctx, c, r, func() (string, error) {
+	// Input to a CLI that waits on a prompt is an answer: it is recorded for
+	// the digest, with the prompt's first line.
+	answer := false
+	if st, _ := o.M.Attention(x.ID); st == session.AttentionWaiting {
+		answer = true
+		r.Kind = store.KindAnswer
+	}
+	return o.gated(ctx, c, r, func(how string, e *store.AuditEntry) (string, error) {
+		if answer {
+			e.SessionID = x.ID
+			e.Prompt = o.promptLine(ctx, x.ID)
+			e.Answer = answerLabel(a.Text, keys)
+			// An automatic answer in Autopilot can be undone: checkpoint the
+			// files first. A failed checkpoint only means no Undo.
+			if how == "auto" && o.Gate.Mode(ctx) == ModeAutopilot {
+				if ck, err := o.M.TakeCheckpoint(ctx, x.ID); err == nil {
+					e.Checkpoint = ck.String()
+				} else if o.Log != nil {
+					o.Log.Warn("checkpoint before an answer failed", "session", x.Name, "err", err)
+				}
+			}
+		}
 		if err := o.M.SendInput(ctx, x.ID, a.Text, keys, true); err != nil {
 			return "", err
 		}
@@ -485,8 +542,8 @@ func (o *Orchestrator) stopSession(ctx context.Context, c Caller, args json.RawM
 	if err != nil {
 		return "", err
 	}
-	r := Request{Action: "stop_session", Target: x.Name, Risk: RiskChange, Args: a, Summary: "Stop session " + x.Name}
-	return o.gated(ctx, c, r, func() (string, error) {
+	r := Request{Action: "stop_session", Target: x.Name, Risk: RiskChange, Args: a, Summary: "Stop session " + x.Name, Kind: store.KindStop}
+	return o.gated(ctx, c, r, func(string, *store.AuditEntry) (string, error) {
 		if _, err := o.M.Do(ctx, x.ID, session.Stop); err != nil {
 			return "", err
 		}
@@ -505,8 +562,8 @@ func (o *Orchestrator) trashSession(ctx context.Context, c Caller, args json.Raw
 	if err != nil {
 		return "", err
 	}
-	r := Request{Action: "trash_session", Target: x.Name, Risk: RiskChange, Args: a, Summary: "Move session " + x.Name + " to the trash"}
-	return o.gated(ctx, c, r, func() (string, error) {
+	r := Request{Action: "trash_session", Target: x.Name, Risk: RiskChange, Args: a, Summary: "Move session " + x.Name + " to the trash", Kind: store.KindStop}
+	return o.gated(ctx, c, r, func(string, *store.AuditEntry) (string, error) {
 		if err := o.M.Delete(ctx, x.ID, session.DeleteTrash); err != nil {
 			return "", err
 		}
@@ -518,6 +575,7 @@ func (o *Orchestrator) publishBranch(ctx context.Context, c Caller, args json.Ra
 	var a struct {
 		Session string `json:"session"`
 		To      string `json:"to"`
+		Step    int    `json:"step"`
 	}
 	if err := decode(args, &a); err != nil {
 		return "", err
@@ -541,8 +599,8 @@ func (o *Orchestrator) publishBranch(ctx context.Context, c Caller, args json.Ra
 		}
 		summary += " (the default branch)"
 	}
-	r := Request{Action: "publish_branch", Target: x.Name, Risk: risk, Args: a, Summary: summary}
-	return o.gated(ctx, c, r, func() (string, error) {
+	r := Request{Action: "publish_branch", Target: x.Name, Risk: risk, Args: a, Summary: summary, Kind: store.KindPublish, Step: a.Step}
+	return o.gated(ctx, c, r, func(string, *store.AuditEntry) (string, error) {
 		res, err := o.Publisher.Push(ctx, x, plan)
 		if err != nil {
 			return "", err
@@ -576,7 +634,7 @@ func (o *Orchestrator) hostExec(ctx context.Context, c Caller, args json.RawMess
 	}
 	r := Request{Action: "host_exec", Target: dir, Risk: RiskAlways, Args: a,
 		Summary: fmt.Sprintf("Run on this computer, in %s:\n%s", dir, a.Command)}
-	return o.gated(ctx, c, r, func() (string, error) {
+	return o.gated(ctx, c, r, func(string, *store.AuditEntry) (string, error) {
 		cctx, cancel := context.WithTimeout(ctx, time.Duration(min(a.Timeout, 600))*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(cctx, "/bin/sh", "-c", a.Command)

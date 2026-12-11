@@ -134,6 +134,16 @@ func (s *Store) ExpireApprovals(ctx context.Context, cutoff time.Time) (int64, e
 	return r.RowsAffected()
 }
 
+// Audit kinds: what an entry counts as in the Autopilot digest ("" for the rest).
+const (
+	KindAnswer  = "answer"  // input sent to a session that waited on a prompt
+	KindStart   = "start"   // a session started
+	KindStop    = "stop"    // a session stopped or trashed
+	KindPublish = "publish" // a branch pushed
+	KindPlan    = "plan"    // the plan set, replaced or a step marked
+	KindUndo    = "undo"    // an answer undone
+)
+
 // AuditEntry is one line of the audit log.
 type AuditEntry struct {
 	ID      int64     `json:"id"`
@@ -143,6 +153,30 @@ type AuditEntry struct {
 	Target  string    `json:"target"`
 	Detail  string    `json:"detail"`
 	Outcome string    `json:"outcome"`
+	// Kind classes the entry for the digest; Step is the plan step it was for.
+	Kind string `json:"kind,omitempty"`
+	Step int    `json:"step,omitempty"`
+	// SessionID is the session an answer or undo was for.
+	SessionID string `json:"session_id,omitempty"`
+	// Checkpoint is where Undo restores the session's files to ("" = none).
+	Checkpoint string `json:"-"`
+	// Prompt is the first line of the prompt an answer replied to, and Answer
+	// what was typed. Both are short, printable, single lines.
+	Prompt string `json:"prompt,omitempty"`
+	Answer string `json:"answer,omitempty"`
+}
+
+const auditCols = `id,at,actor,action,target,detail,outcome,kind,step,session_id,checkpoint,prompt,answer`
+
+func scanAudit(sc interface{ Scan(...any) error }) (AuditEntry, error) {
+	var e AuditEntry
+	var at int64
+	err := sc.Scan(&e.ID, &at, &e.Actor, &e.Action, &e.Target, &e.Detail, &e.Outcome, &e.Kind, &e.Step, &e.SessionID, &e.Checkpoint, &e.Prompt, &e.Answer)
+	if errors.Is(err, sql.ErrNoRows) {
+		return e, ErrNotFound
+	}
+	e.At = time.UnixMilli(at)
+	return e, err
 }
 
 // AddAudit appends to the audit log.
@@ -150,12 +184,29 @@ func (s *Store) AddAudit(ctx context.Context, e AuditEntry) (int64, error) {
 	if e.At.IsZero() {
 		e.At = time.Now()
 	}
-	r, err := s.db.ExecContext(ctx, `INSERT INTO audit(at,actor,action,target,detail,outcome) VALUES(?,?,?,?,?,?)`,
-		e.At.UnixMilli(), e.Actor, e.Action, e.Target, e.Detail, e.Outcome)
+	r, err := s.db.ExecContext(ctx, `INSERT INTO audit(at,actor,action,target,detail,outcome,kind,step,session_id,checkpoint,prompt,answer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		e.At.UnixMilli(), e.Actor, e.Action, e.Target, e.Detail, e.Outcome, e.Kind, e.Step, e.SessionID, e.Checkpoint, e.Prompt, e.Answer)
 	if err != nil {
 		return 0, err
 	}
 	return r.LastInsertId()
+}
+
+func (s *Store) queryAudit(ctx context.Context, q string, args ...any) ([]AuditEntry, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+auditCols+` FROM audit `+q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AuditEntry{}
+	for rows.Next() {
+		e, err := scanAudit(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 // Audit lists the log, newest first, before id (0: from the newest).
@@ -163,20 +214,52 @@ func (s *Store) Audit(ctx context.Context, before int64, limit int) ([]AuditEntr
 	if before <= 0 {
 		before = 1 << 62
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,at,actor,action,target,detail,outcome FROM audit WHERE id<? ORDER BY id DESC LIMIT ?`, before, limit)
+	return s.queryAudit(ctx, `WHERE id<? ORDER BY id DESC LIMIT ?`, before, limit)
+}
+
+// AuditEntry reads one entry.
+func (s *Store) AuditEntry(ctx context.Context, id int64) (AuditEntry, error) {
+	return scanAudit(s.db.QueryRowContext(ctx, `SELECT `+auditCols+` FROM audit WHERE id=?`, id))
+}
+
+// AuditKinds lists the entries with a kind from since to until, newest first.
+func (s *Store) AuditKinds(ctx context.Context, since, until time.Time, limit int) ([]AuditEntry, error) {
+	return s.queryAudit(ctx, `WHERE kind!='' AND at>=? AND at<=? ORDER BY id DESC LIMIT ?`, since.UnixMilli(), until.UnixMilli(), limit)
+}
+
+// AuditKindCounts counts the entries of each kind from since to until, those
+// that went through only ("…ok").
+func (s *Store) AuditKindCounts(ctx context.Context, since, until time.Time) (map[string]int, int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, COUNT(*), SUM(outcome LIKE '%ok') FROM audit WHERE kind!='' AND at>=? AND at<=? GROUP BY kind`,
+		since.UnixMilli(), until.UnixMilli())
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	out := []AuditEntry{}
+	out, total := map[string]int{}, 0
 	for rows.Next() {
-		var e AuditEntry
-		var at int64
-		if err := rows.Scan(&e.ID, &at, &e.Actor, &e.Action, &e.Target, &e.Detail, &e.Outcome); err != nil {
-			return nil, err
+		var k string
+		var n, ok int
+		if err := rows.Scan(&k, &n, &ok); err != nil {
+			return nil, 0, err
 		}
-		e.At = time.UnixMilli(at)
-		out = append(out, e)
+		out[k] = ok
+		total += n
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
+}
+
+// LatestAnswer finds the newest answer recorded for a session.
+func (s *Store) LatestAnswer(ctx context.Context, sessionID string) (AuditEntry, error) {
+	return scanAudit(s.db.QueryRowContext(ctx, `SELECT `+auditCols+` FROM audit WHERE session_id=? AND kind='answer' ORDER BY id DESC LIMIT 1`, sessionID))
+}
+
+// Undone reports whether a checkpoint was already restored.
+func (s *Store) Undone(ctx context.Context, checkpoint string) (bool, error) {
+	if checkpoint == "" {
+		return false, nil
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit WHERE kind='undo' AND checkpoint=? AND outcome='ok'`, checkpoint).Scan(&n)
+	return n > 0, err
 }

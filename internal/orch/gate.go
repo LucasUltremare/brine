@@ -38,6 +38,10 @@ const (
 	// SettingProjectRule + project id: the project's rules, as JSON
 	// (ProjectRule). Missing or empty = the default rule.
 	SettingProjectRule = "agent.project_rule."
+	// SettingAutopilotSince and SettingAutopilotUntil: Autopilot's run
+	// window, in Unix milliseconds (until is "" while it runs).
+	SettingAutopilotSince = "agent.autopilot_since"
+	SettingAutopilotUntil = "agent.autopilot_until"
 )
 
 // Risk classes an action.
@@ -92,18 +96,48 @@ func (g *Gate) Mode(ctx context.Context) Mode {
 	return ModeAssist
 }
 
-// SetMode changes the autonomy mode.
+// SetMode changes the autonomy mode. Turning Autopilot on opens its run
+// window; leaving it closes the window.
 func (g *Gate) SetMode(ctx context.Context, m Mode, by string) error {
 	switch m {
 	case ModeAsk, ModeAssist, ModeAutopilot:
 	default:
 		return fmt.Errorf("unknown mode %q", m)
 	}
+	prev := g.Mode(ctx)
 	if err := g.St.SetSetting(ctx, SettingMode, string(m)); err != nil {
 		return err
 	}
+	now := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	switch {
+	case m == ModeAutopilot && prev != ModeAutopilot:
+		_ = g.St.SetSetting(ctx, SettingAutopilotSince, now)
+		_ = g.St.SetSetting(ctx, SettingAutopilotUntil, "")
+	case m != ModeAutopilot && prev == ModeAutopilot:
+		_ = g.St.SetSetting(ctx, SettingAutopilotUntil, now)
+	}
 	g.Audit(ctx, store.AuditEntry{Actor: by, Action: "set_autonomy", Target: string(m), Outcome: "ok"})
 	return nil
+}
+
+// RunWindow is Autopilot's last run: since when, and until when (zero while
+// it runs, or when it never ran).
+type RunWindow struct {
+	Since time.Time
+	Until time.Time
+}
+
+// Window reads Autopilot's run window.
+func (g *Gate) Window(ctx context.Context) RunWindow {
+	at := func(key string) time.Time {
+		v, _, _ := g.St.Setting(ctx, key)
+		ms, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || ms <= 0 {
+			return time.Time{}
+		}
+		return time.UnixMilli(ms)
+	}
+	return RunWindow{Since: at(SettingAutopilotSince), Until: at(SettingAutopilotUntil)}
 }
 
 // Needs reports whether an action of this risk asks in the current mode.
@@ -144,6 +178,9 @@ type Request struct {
 	Args    any // hashed: the approval covers exactly these arguments
 	// Scope, when set, applies the project's rules (ProjectRule) first.
 	Scope *Scope
+	// Kind and Step go on the audit entry of the action (store.Kind*).
+	Kind string
+	Step int
 }
 
 // Scope is the project a request starts a session in.

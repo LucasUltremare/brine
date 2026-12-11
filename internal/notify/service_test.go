@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,12 @@ func TestMessageFor(t *testing.T) {
 	m, sid, ok = MessageFor(events.Event{Type: "approval.requested", Data: map[string]any{"id": "a-1", "action": "host_exec", "target": "/home"}})
 	if !ok || sid != "" || m.Body != "The Brine agent asks to run a command on this computer · /home" {
 		t.Fatalf("approval: %+v", m)
+	}
+	// A new plan: the push names the action only, never the steps.
+	m, _, _ = MessageFor(events.Event{Type: "approval.requested", Data: map[string]any{"id": "a-2", "action": "set_plan", "target": "plan",
+		"summary": "Replace the plan with \"x\":\n1. run the migration"}})
+	if m.Body != "The Brine agent asks to replace the plan · plan" || strings.Contains(m.Title+m.Body, "migration") {
+		t.Fatalf("set_plan push: %+v", m)
 	}
 	if _, _, ok := MessageFor(events.Event{Type: "session.updated", Data: map[string]any{}}); ok {
 		t.Fatal("other events should not push")

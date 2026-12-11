@@ -116,7 +116,9 @@ var protocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-
 const serverInstructions = "Brine runs AI coding CLIs in isolated sessions (one container and git clone each). " +
 	"Create a session, give it a task with send_input, then wait_for_session and read_output. " +
 	"Some actions need the user's approval depending on their autonomy setting: when a tool says it is waiting for approval, " +
-	"tell the user and call it again with the same arguments."
+	"tell the user and call it again with the same arguments. " +
+	"When the work has several steps, keep a plan (get_plan, set_plan, update_step): mark each step as you start and finish it, " +
+	"and pass its number as step to send_input, create_session and publish_branch."
 
 type rpcReq struct {
 	JSONRPC string          `json:"jsonrpc"`
