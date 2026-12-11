@@ -22,6 +22,8 @@
  */
 :root {
   --font-sora: "Sora Variable";
+  /* The colour of glows, hairlines and hover tints, as "r g b" (white on dark themes). */
+  --ink: 255 255 255;
   --g-950: #0f0f10;
   --g-900: #1c1c1e;
   --g-800: #232325;
@@ -44,9 +46,9 @@
   --surface: var(--g-900);
   --raised: var(--g-800);
   --pop: #252527;
-  --line: rgb(255 255 255 / 0.07);
-  --line-2: rgb(255 255 255 / 0.12);
-  --edge: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --line: rgb(var(--ink) / 0.07);
+  --line-2: rgb(var(--ink) / 0.12);
+  --edge: inset 0 1px 0 rgb(var(--ink) / 0.06);
   --t1: var(--w-50);
   --t2: var(--w-200);
   --t3: var(--g-300);
@@ -60,7 +62,7 @@
   --r-xl: 24px;
   --r-2xl: 28px;
   --mono: "JetBrains Mono Variable", ui-monospace, Menlo, monospace;
-  --shadow-pop: 0 24px 60px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --shadow-pop: 0 24px 60px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(var(--ink) / 0.04);
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='.07'/%3E%3C/svg%3E");
   color-scheme: dark;
   -webkit-tap-highlight-color: transparent;
@@ -87,6 +89,49 @@
   --primary: #ff944a;
   --on-primary: #050d1b;
   --term-bg: #040a15;
+}
+
+:root[data-theme="oled"] {
+  --g-950: #000000;
+  --g-900: #0d0d0e;
+  --g-800: #161617;
+  --g-700: #222224;
+  --panel: #000000;
+  --pop: #161617;
+  --term-bg: #000000;
+}
+
+/* Light: the grey ramp turns around (surfaces light, muted text dark), and
+   glows and hairlines become dark ink. The terminal stays dark. */
+:root[data-theme="light"] {
+  --ink: 15 15 16;
+  --g-950: #f4f4f5;
+  --g-900: #ffffff;
+  --g-800: #ececee;
+  --g-700: #dedee1;
+  --g-600: #c9c9cd;
+  --g-500: #a1a1a6;
+  --g-400: #6e6e73;
+  --g-300: #55555a;
+  --w-50: #0f0f10;
+  --w-100: #1c1c1e;
+  --w-200: #2e2e31;
+  --w-300: #3d3d41;
+  --w-400: #55555a;
+  --wait: #d9661a;
+  --wait-2: #b8530f;
+  --green: #0f9468;
+  --danger: #dc2626;
+  --panel: #fafafa;
+  --pop: #ffffff;
+  --line: rgb(15 15 16 / 0.09);
+  --line-2: rgb(15 15 16 / 0.16);
+  --edge: inset 0 1px 0 rgb(255 255 255 / 0.7);
+  --primary: #0f0f10;
+  --on-primary: #fafafa;
+  --term-bg: #18181b;
+  --shadow-pop: 0 24px 60px -12px rgb(15 15 16 / 0.22), 0 0 0 1px rgb(15 15 16 / 0.06);
+  color-scheme: light;
 }
 
 html,
@@ -142,7 +187,7 @@ body {
   .link {
     color: var(--t1);
     text-decoration: underline;
-    text-decoration-color: rgb(255 255 255 / 0.3);
+    text-decoration-color: rgb(var(--ink) / 0.3);
     text-underline-offset: 3px;
     cursor: pointer;
   }
@@ -186,7 +231,7 @@ body {
     font-family: var(--mono);
     font-size: 0.92em;
     color: var(--w-200);
-    background: rgb(255 255 255 / 0.08);
+    background: rgb(var(--ink) / 0.08);
     padding: 1px 5px;
     border-radius: 5px;
   }
@@ -195,8 +240,8 @@ body {
     color: var(--t3);
     padding: 3px 5px;
     border-radius: 5px;
-    background: rgb(255 255 255 / 0.07);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
+    background: rgb(var(--ink) / 0.07);
+    box-shadow: inset 0 1px 0 rgb(var(--ink) / 0.07);
     white-space: nowrap;
   }
 
@@ -342,7 +387,7 @@ body {
     display: inline-flex;
     padding: 3px;
     border-radius: var(--r-md);
-    background: rgb(255 255 255 / 0.05);
+    background: rgb(var(--ink) / 0.05);
   }
   .seg > * {
     display: inline-flex;
@@ -359,7 +404,7 @@ body {
     cursor: pointer;
   }
   .seg > [aria-pressed="true"] {
-    background: rgb(255 255 255 / 0.1);
+    background: rgb(var(--ink) / 0.1);
     color: var(--t1);
     box-shadow: var(--edge);
   }
@@ -419,20 +464,20 @@ body {
   }
   .chip.starting {
     color: var(--w-100);
-    background: rgb(255 255 255 / 0.08);
-    border-color: rgb(255 255 255 / 0.14);
+    background: rgb(var(--ink) / 0.08);
+    border-color: rgb(var(--ink) / 0.14);
   }
   .chip.starting .dot {
     animation: blink 1.2s steps(2) infinite;
   }
   .chip.paused {
     color: var(--t3);
-    background: rgb(255 255 255 / 0.04);
-    border-color: rgb(255 255 255 / 0.12);
+    background: rgb(var(--ink) / 0.04);
+    border-color: rgb(var(--ink) / 0.12);
   }
   .chip.stopped {
     color: var(--t4);
-    border-color: rgb(255 255 255 / 0.14);
+    border-color: rgb(var(--ink) / 0.14);
     border-style: dashed;
   }
   .chip.error {
@@ -455,7 +500,7 @@ body {
     font-size: 10px;
     font-weight: 600;
     color: var(--t3);
-    background: rgb(255 255 255 / 0.08);
+    background: rgb(var(--ink) / 0.08);
   }
   .pill {
     display: inline-flex;
@@ -471,8 +516,8 @@ body {
     cursor: pointer;
   }
   .pill[aria-pressed="true"] {
-    background: rgb(255 255 255 / 0.1);
-    border-color: rgb(255 255 255 / 0.18);
+    background: rgb(var(--ink) / 0.1);
+    border-color: rgb(var(--ink) / 0.18);
     color: var(--t1);
   }
   .pill .n {
@@ -512,7 +557,7 @@ body {
     width: 38px;
     height: 4px;
     border-radius: 2px;
-    background: rgb(255 255 255 / 0.1);
+    background: rgb(var(--ink) / 0.1);
     overflow: hidden;
   }
   .meter .bar i {
@@ -575,7 +620,7 @@ body {
     height: 34px;
     padding: 0 8px 0 10px;
     border-radius: var(--r-md);
-    background: rgb(255 255 255 / 0.05);
+    background: rgb(var(--ink) / 0.05);
     color: var(--t4);
     margin-bottom: 8px;
   }
@@ -606,10 +651,10 @@ body {
     cursor: pointer;
   }
   .nav:hover {
-    background: rgb(255 255 255 / 0.04);
+    background: rgb(var(--ink) / 0.04);
   }
   .nav[aria-current="page"] {
-    background: rgb(255 255 255 / 0.08);
+    background: rgb(var(--ink) / 0.08);
     color: var(--t1);
     box-shadow: var(--edge);
   }
@@ -635,7 +680,7 @@ body {
     justify-content: center;
     font: 500 10.5px/1 var(--mono);
     color: var(--t3);
-    background: rgb(255 255 255 / 0.07);
+    background: rgb(var(--ink) / 0.07);
   }
   .sect {
     display: flex;
@@ -675,7 +720,7 @@ body {
   }
   .rail-btn:hover,
   .rail-btn[aria-current="page"] {
-    background: rgb(255 255 255 / 0.08);
+    background: rgb(var(--ink) / 0.08);
     color: var(--t1);
   }
   .rail-btn .badge {
@@ -708,10 +753,10 @@ body {
   }
   .glass {
     background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 94%, white), var(--panel));
-    border: 1px solid rgb(255 255 255 / 0.09);
+    border: 1px solid rgb(var(--ink) / 0.09);
     border-radius: var(--r-2xl);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.1),
+      inset 0 1px 0 rgb(var(--ink) / 0.1),
       0 40px 90px -30px rgb(0 0 0 / 0.9);
   }
   .tile {
@@ -735,7 +780,7 @@ body {
     height: 36px;
     padding: 0 12px;
     border-radius: var(--r-md);
-    background: rgb(255 255 255 / 0.05);
+    background: rgb(var(--ink) / 0.05);
     border: 1px solid transparent;
     color: var(--t1);
     font-size: 13px;
@@ -743,7 +788,7 @@ body {
   }
   .field:focus,
   .field:focus-within {
-    border-color: rgb(255 255 255 / 0.3);
+    border-color: rgb(var(--ink) / 0.3);
   }
   .field::placeholder {
     color: var(--t4);
@@ -804,7 +849,7 @@ body {
     font-size: 12px;
     line-height: 1.5;
     color: var(--t2);
-    background: rgb(255 255 255 / 0.04);
+    background: rgb(var(--ink) / 0.04);
     border: 1px solid var(--line);
   }
   .note svg {
@@ -879,7 +924,7 @@ body {
     background: var(--cli);
   }
   .sess:hover {
-    border-color: rgb(255 255 255 / 0.16);
+    border-color: rgb(var(--ink) / 0.16);
   }
   .sess.idle::before {
     background: transparent;
@@ -988,7 +1033,7 @@ body {
   }
   .menu-item:hover,
   .menu-item:focus-visible {
-    background: rgb(255 255 255 / 0.08);
+    background: rgb(var(--ink) / 0.08);
     outline: none;
   }
   .menu-item svg {
@@ -1073,7 +1118,7 @@ body {
     width: 30px;
     height: 38px;
     border-radius: 9px;
-    background: rgb(255 255 255 / 0.06);
+    background: rgb(var(--ink) / 0.06);
     box-shadow: var(--edge);
     font: 600 17px/1 var(--mono);
     color: var(--t1);
@@ -1090,7 +1135,7 @@ body {
     border-radius: 5px;
     overflow: hidden;
     gap: 2px;
-    background: rgb(255 255 255 / 0.05);
+    background: rgb(var(--ink) / 0.05);
   }
   .stack i {
     display: block;
@@ -1118,11 +1163,11 @@ body {
     border-color: var(--line-2);
   }
   .card.mode.on {
-    border-color: rgb(255 255 255 / 0.4);
-    background: rgb(255 255 255 / 0.045);
+    border-color: rgb(var(--ink) / 0.4);
+    background: rgb(var(--ink) / 0.045);
     box-shadow:
       var(--edge),
-      0 0 0 1px rgb(255 255 255 / 0.12);
+      0 0 0 1px rgb(var(--ink) / 0.12);
   }
   .card.mode.on svg {
     color: var(--t1);
@@ -1224,7 +1269,7 @@ body {
   }
   .tag.view {
     color: var(--t2);
-    border-color: rgb(255 255 255 / 0.18);
+    border-color: rgb(var(--ink) / 0.18);
   }
   @media (max-width: 640px) {
     .approvals {
@@ -1261,12 +1306,12 @@ body {
   user-select: none;
   background: linear-gradient(180deg, var(--g-700), var(--g-800));
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    inset 0 1px 0 rgb(var(--ink) / 0.08),
     0 2px 0 var(--bg);
 }
 .keycap:active {
   transform: translateY(1px);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
+  box-shadow: inset 0 1px 0 rgb(var(--ink) / 0.04);
 }
 .keycap[aria-pressed="true"] {
   color: var(--on-primary);
@@ -1387,10 +1432,10 @@ body {
   text-align: left;
 }
 .lrow:hover {
-  background: rgb(255 255 255 / 0.05);
+  background: rgb(var(--ink) / 0.05);
 }
 .lrow[aria-current="page"] {
-  background: rgb(255 255 255 / 0.08);
+  background: rgb(var(--ink) / 0.08);
   color: var(--t1);
   box-shadow: var(--edge);
 }
@@ -1600,10 +1645,10 @@ body {
   border-radius: 28px;
   background:
     radial-gradient(70% 70% at 50% 35%, rgb(74 212 160 / 0.22), transparent 70%),
-    linear-gradient(180deg, rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.015));
-  border: 1px solid rgb(255 255 255 / 0.09);
+    linear-gradient(180deg, rgb(var(--ink) / 0.07), rgb(var(--ink) / 0.015));
+  border: 1px solid rgb(var(--ink) / 0.09);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    inset 0 1px 0 rgb(var(--ink) / 0.12),
     0 30px 60px -20px rgb(74 212 160 / 0.25);
 }
 .brine-orb.small {
@@ -1618,12 +1663,12 @@ body {
   0%,
   100% {
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.12),
+      inset 0 1px 0 rgb(var(--ink) / 0.12),
       0 30px 60px -20px rgb(74 212 160 / 0.18);
   }
   50% {
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.12),
+      inset 0 1px 0 rgb(var(--ink) / 0.12),
       0 30px 70px -16px rgb(74 212 160 / 0.38);
   }
 }
@@ -1642,7 +1687,7 @@ body {
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--t2);
-  background: rgb(255 255 255 / 0.03);
+  background: rgb(var(--ink) / 0.03);
   border: 1px solid var(--line);
   box-shadow: var(--edge);
   transition:
@@ -1657,7 +1702,7 @@ body {
   color: var(--green);
 }
 .suggest:hover:not(:disabled) {
-  background: rgb(255 255 255 / 0.06);
+  background: rgb(var(--ink) / 0.06);
   border-color: var(--line-2);
   transform: translateY(-1px);
 }
@@ -1781,7 +1826,7 @@ body {
   color: var(--t3);
 }
 .md-pre-head button:hover {
-  background: rgb(255 255 255 / 0.06);
+  background: rgb(var(--ink) / 0.06);
   color: var(--t1);
 }
 .md-pre pre,
@@ -1837,7 +1882,7 @@ body {
 }
 .tool-card {
   border-radius: var(--r-md);
-  background: rgb(255 255 255 / 0.025);
+  background: rgb(var(--ink) / 0.025);
   border: 1px solid var(--line);
   overflow: hidden;
   animation: pop-in 160ms ease-out both;
@@ -1854,7 +1899,7 @@ body {
   text-align: left;
 }
 .tool-head:hover {
-  background: rgb(255 255 255 / 0.03);
+  background: rgb(var(--ink) / 0.03);
 }
 .tool-state {
   display: inline-flex;
@@ -1873,7 +1918,7 @@ body {
 }
 .tool-card.running .tool-state {
   color: var(--t2);
-  background: rgb(255 255 255 / 0.06);
+  background: rgb(var(--ink) / 0.06);
 }
 .tool-state .spin {
   width: 10px;
@@ -1920,16 +1965,16 @@ body {
 .composer {
   border-radius: 22px;
   background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, white), var(--surface));
-  border: 1px solid rgb(255 255 255 / 0.1);
+  border: 1px solid rgb(var(--ink) / 0.1);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    inset 0 1px 0 rgb(var(--ink) / 0.08),
     0 24px 50px -24px rgb(0 0 0 / 0.9);
   transition:
     border-color 0.2s,
     box-shadow 0.2s;
 }
 .composer:focus-within {
-  border-color: rgb(255 255 255 / 0.22);
+  border-color: rgb(var(--ink) / 0.22);
 }
 .composer.busy {
   border-color: rgb(74 212 160 / 0.35);
@@ -1961,7 +2006,7 @@ body {
   border-radius: 999px;
   font-size: 11.5px;
   color: var(--t3);
-  background: rgb(255 255 255 / 0.04);
+  background: rgb(var(--ink) / 0.04);
 }
 .composer .via > i {
   width: 7px;
@@ -2002,7 +2047,7 @@ body {
   opacity: 0.25;
 }
 .composer .send.stop {
-  background: rgb(255 255 255 / 0.1);
+  background: rgb(var(--ink) / 0.1);
   color: var(--t1);
   box-shadow: 0 0 0 1px rgb(74 212 160 / 0.4);
 }
@@ -2040,7 +2085,7 @@ body {
   color: var(--on-primary);
   font-size: 15.5px;
   font-weight: 600;
-  box-shadow: 0 14px 30px -14px rgb(255 255 255 / 0.25);
+  box-shadow: 0 14px 30px -14px rgb(var(--ink) / 0.25);
   cursor: pointer;
 }
 .cta:disabled {

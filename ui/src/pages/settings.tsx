@@ -1260,7 +1260,7 @@ function SaltbeTab({ onError }: { onError: (m: string) => void }) {
 // ---------------------------------------------------------------- theme
 
 const THEMES: {
-  id: Theme | "light" | "contrast" | "oled";
+  id: Theme;
   name: string;
   sub: string;
   bg: string;
@@ -1269,8 +1269,8 @@ const THEMES: {
 }[] = [
   { id: "graphite", name: "Graphite", sub: "Default", bg: "#0f0f10", card: "#1c1c1e", accent: "#f4f4f5" },
   { id: "navy", name: "Saltbe Navy", sub: "The brand colours", bg: "#050d1b", card: "#0a1a31", accent: "#ff944a" },
-  { id: "light", name: "Light", sub: "Later", bg: "#f4f4f5", card: "#ffffff", accent: "#0f0f10" },
-  { id: "oled", name: "OLED black", sub: "Later", bg: "#000000", card: "#0d0d0e", accent: "#f4f4f5" },
+  { id: "light", name: "Light", sub: "Terminal stays dark", bg: "#f4f4f5", card: "#ffffff", accent: "#0f0f10" },
+  { id: "oled", name: "OLED black", sub: "True black screens", bg: "#000000", card: "#0d0d0e", accent: "#f4f4f5" },
 ];
 
 function ThemeTab() {
@@ -1281,19 +1281,17 @@ function ThemeTab() {
         <p className="h3 mb-3">Appearance</p>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {THEMES.map((t) => {
-            const usable = t.id === "graphite" || t.id === "navy";
             const on = prefs.theme === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
-                disabled={!usable}
                 aria-pressed={on}
-                onClick={() => usable && setPrefs({ theme: t.id as Theme })}
+                onClick={() => setPrefs({ theme: t.id })}
                 className={cn(
-                  "rounded-[var(--r-lg)] border p-2 text-left transition-colors disabled:cursor-default disabled:opacity-45",
+                  "rounded-[var(--r-lg)] border p-2 text-left transition-colors",
                   on
-                    ? "border-[var(--t1)] shadow-[0_0_0_3px_rgb(255_255_255/0.08)]"
+                    ? "border-[var(--t1)] shadow-[0_0_0_3px_rgb(var(--ink)/0.08)]"
                     : "border-[var(--line)] hover:border-[var(--line-2)]",
                 )}
               >

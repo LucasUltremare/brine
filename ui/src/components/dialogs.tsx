@@ -97,8 +97,8 @@ export function NewSessionSheet({
                   className={cn(
                     "flex cursor-pointer items-center gap-2.5 rounded-[var(--r-md)] border px-3 py-2.5 text-[13px] transition-colors",
                     cli === c
-                      ? "border-[rgb(255_255_255/0.3)] bg-[rgb(255_255_255/0.08)] text-[var(--t1)]"
-                      : "border-[var(--line)] text-[var(--t2)] hover:bg-[rgb(255_255_255/0.04)]",
+                      ? "border-[rgb(var(--ink)/0.3)] bg-[rgb(var(--ink)/0.08)] text-[var(--t1)]"
+                      : "border-[var(--line)] text-[var(--t2)] hover:bg-[rgb(var(--ink)/0.04)]",
                   )}
                 >
                   <input

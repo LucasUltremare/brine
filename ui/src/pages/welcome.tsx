@@ -33,10 +33,10 @@ function Floating({
   return (
     <span
       className={cn(
-        "absolute flex items-center justify-center rounded-[28%] border shadow-[inset_0_1px_0_rgb(255_255_255/0.16),0_18px_30px_-12px_rgb(0_0_0/0.8)]",
+        "absolute flex items-center justify-center rounded-[28%] border shadow-[inset_0_1px_0_rgb(var(--ink)/0.16),0_18px_30px_-12px_rgb(0_0_0/0.8)]",
         light
           ? "border-white bg-[linear-gradient(160deg,#fafafa,#d8d8dc)]"
-          : "border-[rgb(255_255_255/0.1)] bg-[linear-gradient(160deg,#343437,#1e1e20)] text-[var(--t1)]",
+          : "border-[rgb(var(--ink)/0.1)] bg-[linear-gradient(160deg,#343437,#1e1e20)] text-[var(--t1)]",
       )}
       style={{ left: x, top: y, width: size, height: size, transform: `rotate(${rot}deg)` }}
     >
@@ -139,7 +139,7 @@ function Hero({ step }: { step: number }) {
       {["2%", "58%", "76%", "96%"].map((x, i) => (
         <i
           key={x}
-          className="absolute bottom-0 w-px bg-[linear-gradient(180deg,transparent,rgb(255_255_255/0.1))]"
+          className="absolute bottom-0 w-px bg-[linear-gradient(180deg,transparent,rgb(var(--ink)/0.1))]"
           style={{ left: x, height: [80, 120, 100, 60][i] }}
         />
       ))}
@@ -218,8 +218,8 @@ export function WelcomePage({ onError }: { onError: (m: string) => void }) {
       className={cn(
         "flex min-h-12 w-full items-center gap-3 rounded-[14px] px-3 py-2 text-left transition-colors",
         on
-          ? "bg-[rgb(255_255_255/0.09)] shadow-[var(--edge)]"
-          : "bg-[rgb(255_255_255/0.04)] hover:bg-[rgb(255_255_255/0.06)]",
+          ? "bg-[rgb(var(--ink)/0.09)] shadow-[var(--edge)]"
+          : "bg-[rgb(var(--ink)/0.04)] hover:bg-[rgb(var(--ink)/0.06)]",
       )}
     >
       <Icon name={icon} size={18} className="text-[var(--t2)]" />
@@ -239,11 +239,11 @@ export function WelcomePage({ onError }: { onError: (m: string) => void }) {
   );
 
   const done = (ok: boolean, title: string, sub: string | undefined, fix: number) => (
-    <li className="flex items-center gap-3 rounded-[14px] bg-[rgb(255_255_255/0.05)] px-3 py-2.5">
+    <li className="flex items-center gap-3 rounded-[14px] bg-[rgb(var(--ink)/0.05)] px-3 py-2.5">
       <span
         className={cn(
           "grid size-6 place-items-center rounded-full",
-          ok ? "bg-[var(--green)] text-black" : "bg-[rgb(255_255_255/0.08)]",
+          ok ? "bg-[var(--green)] text-black" : "bg-[rgb(var(--ink)/0.08)]",
         )}
       >
         <Icon name={ok ? "check" : "info"} size={13} />
@@ -305,7 +305,7 @@ export function WelcomePage({ onError }: { onError: (m: string) => void }) {
         {own.length ? (
           <ul className="mt-4 space-y-1.5">
             {own.map((p) => (
-              <li key={p.id} className="flex items-center gap-3 rounded-[14px] bg-[rgb(255_255_255/0.06)] px-3 py-2.5">
+              <li key={p.id} className="flex items-center gap-3 rounded-[14px] bg-[rgb(var(--ink)/0.06)] px-3 py-2.5">
                 <Icon name="repo" size={16} />
                 <span className="text-[13px] text-[var(--t1)]">{p.name}</span>
                 <span className="sub trunc ml-auto font-mono text-[11px]">{p.host_path}</span>
@@ -467,7 +467,7 @@ export function WelcomePage({ onError }: { onError: (m: string) => void }) {
               key={s}
               className={cn(
                 "h-0.5 flex-1 rounded-full",
-                i <= step ? "bg-[var(--primary)]" : "bg-[rgb(255_255_255/0.14)]",
+                i <= step ? "bg-[var(--primary)]" : "bg-[rgb(var(--ink)/0.14)]",
               )}
             />
           ))}

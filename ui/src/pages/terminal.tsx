@@ -534,8 +534,8 @@ function SessionList({
           if (s.name !== current) navigate(`/s/${encodeURIComponent(s.name)}`, true);
         }}
         className={cn(
-          "flex w-full items-center gap-2.5 rounded-[var(--r-md)] px-2.5 py-2 text-left transition-colors hover:bg-[rgb(255_255_255/0.05)]",
-          s.name === current && "bg-[rgb(255_255_255/0.08)] shadow-[var(--edge)]",
+          "flex w-full items-center gap-2.5 rounded-[var(--r-md)] px-2.5 py-2 text-left transition-colors hover:bg-[rgb(var(--ink)/0.05)]",
+          s.name === current && "bg-[rgb(var(--ink)/0.08)] shadow-[var(--edge)]",
         )}
       >
         <CliCube cli={s.cli} status={s.status} size={22} />

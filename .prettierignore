@@ -3,3 +3,4 @@ dist/
 internal/web/ui/
 # Mockup pages (static HTML exported as-is)
 docs/design/
+.claude/

@@ -251,7 +251,7 @@ export function SessionsPage({ route, view, onError }: { route: Route; view: Vie
                       <button
                         type="button"
                         onClick={() => setCreating(true)}
-                        className="flex h-full min-h-40 w-full flex-col items-center justify-center gap-1.5 rounded-[var(--r-lg)] border border-dashed border-[var(--line-2)] text-[var(--t2)] transition-colors hover:bg-[rgb(255_255_255/0.03)]"
+                        className="flex h-full min-h-40 w-full flex-col items-center justify-center gap-1.5 rounded-[var(--r-lg)] border border-dashed border-[var(--line-2)] text-[var(--t2)] transition-colors hover:bg-[rgb(var(--ink)/0.03)]"
                       >
                         <span className="flex items-center gap-2 text-[13.5px]">
                           <Icon name="plus" size={15} /> New session

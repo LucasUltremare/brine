@@ -1,7 +1,7 @@
 // Per-device preferences (Settings → Theme). Other paired devices keep their own.
 import { useSyncExternalStore } from "react";
 
-export type Theme = "graphite" | "navy";
+export type Theme = "graphite" | "navy" | "light" | "oled";
 
 export interface Prefs {
   theme: Theme;
@@ -22,10 +22,24 @@ const desktop = typeof navigator !== "undefined" && navigator.userAgent.includes
 const DEFAULTS: Prefs = { theme: "graphite", termFontSize: 13, sound: false, notify: desktop, push: false, mutes: [] };
 const listeners = new Set<() => void>();
 
+export const THEME_IDS: readonly Theme[] = ["graphite", "navy", "light", "oled"];
+
+/** The browser chrome colour (meta theme-color) for a theme. */
+export function themeColor(t: Theme): string {
+  return { graphite: "#0f0f10", navy: "#050d1b", light: "#f4f4f5", oled: "#000000" }[t];
+}
+
+/** Saved preferences from storage, with defaults for anything missing or unknown. */
+export function parsePrefs(raw: string | null): Prefs {
+  if (!raw) return DEFAULTS;
+  const p = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Prefs>) };
+  if (!THEME_IDS.includes(p.theme)) p.theme = DEFAULTS.theme;
+  return p;
+}
+
 function load(): Prefs {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Prefs>) };
+    return parsePrefs(localStorage.getItem(KEY));
   } catch {
     /* private mode or bad JSON */
   }
@@ -36,9 +50,7 @@ let current = typeof localStorage === "undefined" ? DEFAULTS : load();
 
 export function applyTheme(p: Prefs = current): void {
   document.documentElement.dataset.theme = p.theme;
-  document
-    .querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", p.theme === "navy" ? "#050d1b" : "#0f0f10");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themeColor(p.theme));
 }
 
 export function setPrefs(patch: Partial<Prefs>): void {

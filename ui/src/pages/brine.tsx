@@ -229,8 +229,8 @@ export function ThreadList({
                 aria-current={t.id === current ? "page" : undefined}
                 onClick={() => open(t)}
                 className={cn(
-                  "flex w-full items-start gap-2.5 rounded-[var(--r-md)] px-2.5 py-2 pr-9 text-left transition-colors hover:bg-[rgb(255_255_255/0.05)]",
-                  t.id === current && "bg-[rgb(255_255_255/0.08)] shadow-[var(--edge)]",
+                  "flex w-full items-start gap-2.5 rounded-[var(--r-md)] px-2.5 py-2 pr-9 text-left transition-colors hover:bg-[rgb(var(--ink)/0.05)]",
+                  t.id === current && "bg-[rgb(var(--ink)/0.08)] shadow-[var(--edge)]",
                 )}
               >
                 <i
@@ -1018,7 +1018,7 @@ function InThisConversation({ messages }: { messages: ChatMessage[] }) {
             <li key={s.id}>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left hover:bg-[rgb(255_255_255/0.05)]"
+                className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left hover:bg-[rgb(var(--ink)/0.05)]"
                 onClick={() => navigate(`/s/${encodeURIComponent(s.name)}`)}
               >
                 <span className="min-w-0 flex-1">

@@ -17,3 +17,6 @@ coverage/
 # UI bundle (embedded into the Go binary at build time)
 internal/web/ui/*
 !internal/web/ui/README.md
+
+# Claude Code (agent worktrees, local settings)
+.claude/

@@ -110,8 +110,8 @@ export function GitHubRepoPicker({
                 onClick={() => onSelect?.(r)}
                 className={cn(
                   "flex w-full items-start gap-2.5 border-b border-[var(--line)] px-3 py-2.5 text-left last:border-b-0",
-                  onSelect && "hover:bg-[rgb(255_255_255/0.04)]",
-                  on && "bg-[rgb(255_255_255/0.08)]",
+                  onSelect && "hover:bg-[rgb(var(--ink)/0.04)]",
+                  on && "bg-[rgb(var(--ink)/0.08)]",
                 )}
               >
                 <span className="mt-0.5 shrink-0 text-[var(--t3)]">

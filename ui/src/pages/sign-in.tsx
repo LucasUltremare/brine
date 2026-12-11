@@ -141,8 +141,8 @@ export function PairPage({ note, onSignedIn }: { note?: string; onSignedIn: () =
                   {i === 4 ? <span className="w-2 self-center border-t-2 border-[var(--g-600)]" /> : null}
                   <span
                     className={cn(
-                      "flex h-12 flex-1 items-center justify-center rounded-[10px] bg-[rgb(255_255_255/0.06)] font-mono text-[19px] font-semibold text-[var(--t1)] shadow-[var(--edge)]",
-                      i === code.length && "outline-2 outline-[rgb(255_255_255/0.5)]",
+                      "flex h-12 flex-1 items-center justify-center rounded-[10px] bg-[rgb(var(--ink)/0.06)] font-mono text-[19px] font-semibold text-[var(--t1)] shadow-[var(--edge)]",
+                      i === code.length && "outline-2 outline-[rgb(var(--ink)/0.5)]",
                     )}
                   >
                     {code[i] ?? ""}
