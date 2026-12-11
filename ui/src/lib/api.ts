@@ -102,6 +102,7 @@ export interface Settings {
   identity: Identity;
   pairing_ttl: number;
   full_access: boolean;
+  host_setup: boolean;
 }
 
 export interface UpdateState {
@@ -291,6 +292,7 @@ export const api = {
   applyUpdate: () => call<UpdateState>("POST", "/api/v1/update"),
   setTrash: (trash: TrashSettings) => call<Settings>("PATCH", "/api/v1/settings", { trash }),
   setFullAccess: (full_access: boolean) => call<Settings>("PATCH", "/api/v1/settings", { full_access }),
+  setHostSetup: (host_setup: boolean) => call<Settings>("PATCH", "/api/v1/settings", { host_setup }),
   network: () => call<NetStatus>("GET", "/api/v1/network"),
   setNetwork: (c: NetChange) => call<NetStatus>("PATCH", "/api/v1/network", c),
   tailscaleLogout: () => call<NetStatus>("POST", "/api/v1/network/tailscale/logout"),

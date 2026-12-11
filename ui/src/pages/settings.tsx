@@ -999,6 +999,27 @@ function StorageTab({ onError }: { onError: (m: string) => void }) {
           }
         />
         <Row
+          icon="user"
+          title="Bring my CLI setup into sessions"
+          sub={
+            s.host_setup
+              ? "New and restarted sessions get your global instructions, agents, commands and skills from this computer, read-only. Never your sign-ins or settings."
+              : "Sessions start without your global CLI instructions. Turn on to bring them in, read-only."
+          }
+          right={
+            <Switch
+              on={s.host_setup}
+              label="Bring my CLI setup into sessions"
+              onChange={(v) =>
+                void api
+                  .setHostSetup(v)
+                  .then(setS)
+                  .catch((e: Error) => onError(e.message))
+              }
+            />
+          }
+        />
+        <Row
           icon="layers"
           title="Session limit"
           sub={`At most ${s.max_active} sessions run or start at once. Set with brine up --max.`}

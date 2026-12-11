@@ -44,6 +44,9 @@ type Config struct {
 	MaxActive int
 	// Spares is how many ready clones to keep per project (0 disables).
 	Spares int
+	// HostHome is the user's home folder on the host, where "Bring my CLI
+	// setup into sessions" finds their instructions ("" = the current user's).
+	HostHome string
 }
 
 // Manager is safe for concurrent use.
@@ -364,7 +367,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (store.Session,
 	m.refill(p)
 
 	t = time.Now()
-	if err := m.be.Create(ctx, m.spec(x)); err != nil {
+	if err := m.createContainer(ctx, x); err != nil {
 		return fail("container", err)
 	}
 	tm.ContainerMs = since(t)
@@ -391,7 +394,8 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (store.Session,
 }
 
 // spec describes a session's container. Only the session's clone and home
-// are mounted.
+// are mounted, plus account sign-in folders and, when the user opted in,
+// their CLI setup read-only (hostsetup.go, which also makes its mount points).
 func (m *Manager) spec(x store.Session) env.Spec {
 	mounts := []env.Mount{
 		{Source: x.ClonePath, Target: env.Workdir},
@@ -406,6 +410,7 @@ func (m *Manager) spec(x store.Session) env.Spec {
 			mounts = append(mounts, m.creds.Mounts(c)...)
 		}
 	}
+	mounts = append(mounts, m.setupMounts(context.Background(), x, mounts)...)
 	sp := env.Spec{
 		Name:     x.ContainerName,
 		Image:    m.cfg.Image,
@@ -681,7 +686,7 @@ func (m *Manager) Do(ctx context.Context, idOrName string, a Action) (store.Sess
 		if n >= m.cfg.MaxActive {
 			return x, fmt.Errorf("%w: %d active sessions (max %d)", ErrLimit, n, m.cfg.MaxActive)
 		}
-		if err = m.be.Start(ctx, x.ContainerName); err == nil {
+		if err = m.startContainer(ctx, x); err == nil {
 			err = m.launch(ctx, x)
 		}
 		next = store.StatusRunning
@@ -786,7 +791,7 @@ func (m *Manager) Restore(ctx context.Context, idOrName string) (store.Session, 
 	}
 	x.Status, x.TrashedAt = store.StatusCreating, nil
 	m.emit(ctx, x)
-	if err := m.be.Create(ctx, m.spec(x)); err != nil {
+	if err := m.createContainer(ctx, x); err != nil {
 		_ = m.be.Remove(ctx, x.ContainerName)
 		_ = m.st.MarkTrashed(ctx, x.ID, time.Now())
 		return x, fmt.Errorf("restore: %w", err)

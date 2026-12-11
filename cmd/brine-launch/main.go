@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -167,6 +168,7 @@ func startCmd(args []string) error {
 		if err != nil {
 			return err
 		}
+		linkCodexSetup(home)
 		env = append(env, "CODEX_HOME="+home)
 	}
 	if _, ok := secrets["GEMINI_API_KEY"]; ok && *cli == "gemini" {
@@ -218,6 +220,31 @@ func codexAPILoginAt(home, key string) (string, error) {
 		return "", fmt.Errorf("codex login with the API key failed (%v)", err)
 	}
 	return home, nil
+}
+
+// linkCodexSetup makes the user's Codex instructions visible in a Codex home
+// under /tmp (API key sign-in). With "Bring my CLI setup into sessions" on,
+// the daemon mounts them read-only at ~/.codex, where Codex reads them
+// otherwise; this home is in memory and made just now, so links in it are
+// safe. Missing (or empty placeholder) items are left out.
+func linkCodexSetup(codexHome string) {
+	linkCodexSetupFrom(filepath.Join(homeDir(), ".codex"), codexHome)
+}
+
+func linkCodexSetupFrom(src, codexHome string) {
+	if fi, err := os.Lstat(filepath.Join(src, "AGENTS.md")); err == nil && fi.Mode().IsRegular() && fi.Size() > 0 {
+		_ = os.Symlink(filepath.Join(src, "AGENTS.md"), filepath.Join(codexHome, "AGENTS.md"))
+	}
+	if fi, err := os.Lstat(filepath.Join(src, "prompts")); err == nil && fi.IsDir() {
+		_ = os.Symlink(filepath.Join(src, "prompts"), filepath.Join(codexHome, "prompts"))
+	}
+}
+
+func homeDir() string {
+	if h := os.Getenv("HOME"); h != "" {
+		return h
+	}
+	return "/home/brine"
 }
 
 // capture prints the pane as text. lines > 0 adds that much scrollback;

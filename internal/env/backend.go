@@ -4,14 +4,16 @@
 // OrbStack) with one argument set.
 //
 // Hardening rules are strict by default and loosened only where Brine
-// needs it: a session's own clone and home are bind
-// mounted. Nothing else from the host is ever mounted.
+// needs it: a session's own clone and home are bind mounted, plus, only when
+// the user opts in, a fixed list of their own CLI instructions (SetupItems),
+// read-only. Nothing else from the host is ever mounted.
 package env
 
 import (
 	"context"
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -58,6 +60,40 @@ type Mount struct {
 	Source   string
 	Target   string
 	ReadOnly bool
+	// Setup marks an item of the user's own CLI setup (SetupItems). Validate
+	// holds such a mount to that list: read-only, same path under the home.
+	Setup bool
+}
+
+// SetupItems are the only parts of the user's own CLI setup a session may
+// get ("Bring my CLI setup into sessions", off by default), as paths under
+// the home folder, per CLI. Instructions, agents, commands and skills only:
+// never credentials (.credentials.json, auth.json), settings files or a
+// CLI's whole folder. Items ending in ".md" are files, the others folders.
+var SetupItems = map[string][]string{
+	"claude": {".claude/CLAUDE.md", ".claude/agents", ".claude/commands", ".claude/skills"},
+	"codex":  {".codex/AGENTS.md", ".codex/prompts"},
+	"gemini": {".gemini/GEMINI.md", ".gemini/commands"},
+}
+
+// isSetupItem reports whether rel is one of SetupItems.
+func isSetupItem(rel string) bool {
+	for _, items := range SetupItems {
+		for _, it := range items {
+			if it == rel {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// credentialNames are names no mount may ever have as its source: CLI
+// sign-ins and settings files, which hold secrets or point at them.
+var credentialNames = map[string]bool{
+	".credentials.json": true, ".claude.json": true, "settings.json": true, "settings.local.json": true,
+	"auth.json": true, "config.toml": true, "hosts.yml": true, "oauth_creds.json": true,
+	"google_accounts.json": true, ".env": true,
 }
 
 // Limits caps a container's resources.
@@ -187,6 +223,20 @@ func (s Spec) Validate() error {
 		}
 		if m.Source == "/" || m.Target == "/" {
 			return fmt.Errorf("refusing to mount the root filesystem")
+		}
+		if credentialNames[path.Base(m.Source)] {
+			return fmt.Errorf("refusing to mount a credentials or settings file: %q", m.Source)
+		}
+		if m.Setup {
+			rel, ok := strings.CutPrefix(m.Target, HomeDir+"/")
+			switch {
+			case !m.ReadOnly:
+				return fmt.Errorf("CLI setup must be mounted read-only: %q", m.Target)
+			case !ok || !isSetupItem(rel):
+				return fmt.Errorf("not a CLI setup item: %q", m.Target)
+			case path.Clean(m.Source) != m.Source || !strings.HasSuffix(m.Source, "/"+rel):
+				return fmt.Errorf("CLI setup source %q does not match %q", m.Source, m.Target)
+			}
 		}
 	}
 	for k := range s.Env {

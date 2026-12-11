@@ -260,7 +260,7 @@ func (m *Manager) checkMachine(ctx context.Context, x store.Session) (store.Sess
 func (m *Manager) recreateMachine(ctx context.Context, x store.Session) (store.Session, error) {
 	_ = m.be.Remove(ctx, x.ContainerName)
 	m.machineOK.Delete(x.ContainerName)
-	if err := m.be.Create(ctx, m.spec(x)); err != nil {
+	if err := m.createContainer(ctx, x); err != nil {
 		_ = m.setStatus(ctx, &x, store.StatusError, "recreate: "+err.Error())
 		return x, err
 	}

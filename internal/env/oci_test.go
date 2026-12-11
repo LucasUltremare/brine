@@ -220,3 +220,49 @@ func TestRetargetAttach(t *testing.T) {
 		t.Errorf("args without a target changed: %v", got)
 	}
 }
+
+// Mounts from the user's own CLI setup are held to SetupItems, read-only, at
+// the same path under the home; credential and settings files never mount.
+func TestValidateSetupMounts(t *testing.T) {
+	ok := []Mount{
+		{Source: "/home/u/.claude/CLAUDE.md", Target: HomeDir + "/.claude/CLAUDE.md", ReadOnly: true, Setup: true},
+		{Source: "/home/u/.claude/skills", Target: HomeDir + "/.claude/skills", ReadOnly: true, Setup: true},
+		{Source: "/home/u/.codex/AGENTS.md", Target: HomeDir + "/.codex/AGENTS.md", ReadOnly: true, Setup: true},
+		{Source: "/home/u/.gemini/commands", Target: HomeDir + "/.gemini/commands", ReadOnly: true, Setup: true},
+	}
+	for _, m := range ok {
+		s := spec()
+		s.Mounts = append(s.Mounts, m)
+		if err := s.Validate(); err != nil {
+			t.Errorf("%+v: %v", m, err)
+		}
+		args, _ := CreateArgs(s, true, true)
+		if !slices.Contains(args, "type=bind,src="+m.Source+",dst="+m.Target+",readonly,relabel=private") {
+			t.Errorf("not mounted read-only: %v", args)
+		}
+	}
+	bad := []Mount{
+		// writable
+		{Source: "/home/u/.claude/CLAUDE.md", Target: HomeDir + "/.claude/CLAUDE.md", Setup: true},
+		// not on the list
+		{Source: "/home/u/.claude", Target: HomeDir + "/.claude", ReadOnly: true, Setup: true},
+		{Source: "/home/u/.codex/config.toml", Target: HomeDir + "/.codex/config.toml", ReadOnly: true, Setup: true},
+		{Source: "/home/u/.claude/hooks", Target: HomeDir + "/.claude/hooks", ReadOnly: true, Setup: true},
+		// another path inside than outside
+		{Source: "/home/u/.claude/CLAUDE.md", Target: HomeDir + "/.claude/skills", ReadOnly: true, Setup: true},
+		{Source: "/home/u/notes.md", Target: HomeDir + "/.claude/CLAUDE.md", ReadOnly: true, Setup: true},
+		{Source: "/home/u/x/../.claude/agents", Target: HomeDir + "/.claude/agents", ReadOnly: true, Setup: true},
+		{Source: "/home/u/.claude/agents", Target: "/etc/.claude/agents", ReadOnly: true, Setup: true},
+	}
+	for _, name := range []string{".credentials.json", ".claude.json", "settings.json", "auth.json", "config.toml", "hosts.yml", "oauth_creds.json"} {
+		// Refused even read-only and even when not marked as setup.
+		bad = append(bad, Mount{Source: "/home/u/.x/" + name, Target: "/opt/" + name, ReadOnly: true})
+	}
+	for _, m := range bad {
+		s := spec()
+		s.Mounts = append(s.Mounts, m)
+		if err := s.Validate(); err == nil {
+			t.Errorf("accepted %+v", m)
+		}
+	}
+}

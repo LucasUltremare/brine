@@ -52,6 +52,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"identity":    IdentityFrom(r.Context()),
 		"pairing_ttl": int(PairingTTL / time.Second),
 		"full_access": s.M.FullAccess(r.Context()),
+		"host_setup":  s.M.HostSetup(r.Context()),
 	})
 }
 
@@ -59,6 +60,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Trash      *TrashSettings `json:"trash"`
 		FullAccess *bool          `json:"full_access"`
+		HostSetup  *bool          `json:"host_setup"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, err)
@@ -80,6 +82,17 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.Orch != nil {
 			s.Orch.Gate.Audit(r.Context(), store.AuditEntry{Actor: who(r), Action: "set_full_access", Detail: strconv.FormatBool(*v), Outcome: "ok"})
+		}
+	}
+	// "Bring my CLI setup into sessions": new and restarted sessions get the
+	// user's CLI instructions read-only (session/hostsetup.go).
+	if v := req.HostSetup; v != nil {
+		if err := s.M.Store().SetSetting(r.Context(), session.SettingHostSetup, strconv.FormatBool(*v)); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if s.Orch != nil {
+			s.Orch.Gate.Audit(r.Context(), store.AuditEntry{Actor: who(r), Action: "set_host_setup", Detail: strconv.FormatBool(*v), Outcome: "ok"})
 		}
 	}
 	s.getSettings(w, r)
