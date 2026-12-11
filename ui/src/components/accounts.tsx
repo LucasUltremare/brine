@@ -14,8 +14,7 @@ const ABOUT: Record<AccountID, string> = {
   claude: "Your Claude subscription (Pro, Max, Team or Enterprise) through a token, or an Anthropic API key.",
   codex: "Sign in with ChatGPT, or use an OpenAI API key.",
   gemini: "A Gemini API key from Google AI Studio.",
-  antigravity:
-    "Google's Antigravity CLI, with a Gemini API key from Google AI Studio. (Its Google sign-in needs a system keyring, which sessions do not have.)",
+  antigravity: "Google's Antigravity CLI: sign in with Google in the terminal, or use a Gemini API key.",
   github:
     "Lets Brine list and clone your repositories and publish your session branches. Sessions never get this sign-in.",
 };
@@ -267,7 +266,13 @@ function ConnectSheet({
                   setRunning(false);
                 }}
               >
-                {m === "api_key" ? "API key" : account.id === "codex" ? "ChatGPT" : "Subscription"}
+                {m === "api_key"
+                  ? "API key"
+                  : account.id === "codex"
+                    ? "ChatGPT"
+                    : account.id === "antigravity"
+                      ? "Google"
+                      : "Subscription"}
               </button>
             ))}
           </div>
@@ -313,7 +318,7 @@ function ConnectSheet({
                 ? "Create a key in the Anthropic Console. Usage is billed by Anthropic, not your subscription."
                 : account.id === "codex"
                   ? "Create a key in the OpenAI platform. Usage is billed per request."
-                  : "Create a key in Google AI Studio. Google sign-in isn't offered: Google's terms don't allow other software to use it."}
+                  : "Create a key in Google AI Studio. Usage is billed per request."}
             </p>
             {secretForm("API key", account.id === "gemini" || account.id === "antigravity" ? "AIza…" : "sk-…", kept)}
           </>
@@ -341,6 +346,15 @@ function ConnectSheet({
                   </span>
                 </div>
               ) : null}
+              {account.id === "antigravity" ? (
+                <div className="note">
+                  <Icon name="info" size={15} />
+                  <span>
+                    Google&rsquo;s terms limit using a personal Google sign-in through other software. Brine only runs
+                    the official CLI, where you sign in yourself, but an API key is the route Google documents.
+                  </span>
+                </div>
+              ) : null}
               <Steps>
                 {account.id === "codex"
                   ? [
@@ -350,13 +364,24 @@ function ConnectSheet({
                       <>Open the link it shows, on any device, and type the one-time code.</>,
                       <>Approve. This window updates by itself.</>,
                     ]
-                  : [
-                      <>
-                        Start the sign-in. It runs the official <span className="code">gh auth login</span>.
-                      </>,
-                      <>Open github.com/login/device, on any device, and type the one-time code it shows.</>,
-                      <>Approve. This window updates by itself.</>,
-                    ]}
+                  : account.id === "antigravity"
+                    ? [
+                        <>
+                          Start the sign-in. It runs the official <span className="code">agy login --no-browser</span>.
+                        </>,
+                        <>
+                          Open the link it shows, sign in with Google, and paste the code it gives you into the
+                          terminal.
+                        </>,
+                        <>This window updates by itself once the CLI says you are signed in.</>,
+                      ]
+                    : [
+                        <>
+                          Start the sign-in. It runs the official <span className="code">gh auth login</span>.
+                        </>,
+                        <>Open github.com/login/device, on any device, and type the one-time code it shows.</>,
+                        <>Approve. This window updates by itself.</>,
+                      ]}
               </Steps>
               {startButton("Start sign-in")}
               {terminal}

@@ -1,0 +1,20 @@
+#!/bin/sh
+# brine-keyring COMMAND...: run COMMAND with a Secret Service (an unlocked
+# GNOME keyring on a private D-Bus session bus), as on a desktop machine.
+#
+# The Antigravity CLI keeps its Google sign-in in the system keyring; in a
+# container without one it signs in but keeps nothing. Brine mounts the
+# account's folder at ~/.local/share/keyrings, so the sign-in survives the
+# container. The keyring's password is fixed: like Codex's auth.json, what
+# protects it is that the folder is the user's own (mode 0700) on their
+# machine.
+set -e
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/brine-xdg}"
+mkdir -p -m 700 "$XDG_RUNTIME_DIR" "$HOME/.local/share/keyrings"
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  eval "$(dbus-launch --sh-syntax)"
+  export DBUS_SESSION_BUS_ADDRESS
+fi
+eval "$(printf 'brine' | gnome-keyring-daemon --replace --unlock --components=secrets 2>/dev/null)"
+export GNOME_KEYRING_CONTROL
+exec "$@"

@@ -66,6 +66,9 @@ type provider struct {
 	authMode map[string]string
 }
 
+// agySignedFile marks a finished Antigravity sign-in in its keyring folder.
+const agySignedFile = ".brine-signed-in"
+
 var providers = []provider{
 	{
 		id: "claude", name: "Claude Code", methods: []string{MethodToken, MethodAPIKey},
@@ -86,12 +89,18 @@ var providers = []provider{
 		authMode: map[string]string{MethodAPIKey: "api_key"},
 	},
 	{
-		// Antigravity CLI (agy) keeps a Google sign-in in the OS keyring,
-		// which a container does not have; its headless way in is a Gemini
-		// API key (brine-launch sets modelProvider "gemini" for it).
-		id: "antigravity", name: "Antigravity", methods: []string{MethodAPIKey},
+		// Antigravity CLI (agy) keeps its Google sign-in in the system
+		// keyring. The image runs one (brine-keyring) whose files live in this
+		// account's folder, so the user signs in once, in the terminal, with
+		// agy's own `agy login --no-browser`. The marker file is written only
+		// when `agy login --status` then says it is signed in. A Gemini API
+		// key also works (brine-launch sets modelProvider "gemini" for it).
+		id: "antigravity", name: "Antigravity", methods: []string{MethodDevice, MethodAPIKey},
+		loginCmd: []string{"brine-keyring", "sh", "-c",
+			"agy login --no-browser && agy login --status && touch ~/.local/share/keyrings/" + agySignedFile},
+		mountAt: env.HomeDir + "/.local/share/keyrings", signedFile: agySignedFile,
 		vars:     map[string]string{MethodAPIKey: "GEMINI_API_KEY"},
-		authMode: map[string]string{MethodAPIKey: "api_key"},
+		authMode: map[string]string{MethodDevice: "subscription", MethodAPIKey: "api_key"},
 	},
 	{
 		id: "github", name: "GitHub", methods: []string{MethodDevice},

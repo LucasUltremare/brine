@@ -193,7 +193,20 @@ func TestDeviceSignIn(t *testing.T) {
 		t.Fatalf("mounts: %+v", ms)
 	}
 	if len(m.Mounts("claude")) != 0 || len(m.Mounts("github")) != 0 || len(m.Mounts("shell")) != 0 {
-		t.Fatal("only codex sessions get a sign-in folder")
+		t.Fatal("claude, github and shell sessions get no sign-in folder")
+	}
+	if ms := m.Mounts("antigravity"); len(ms) != 1 || ms[0].Target != env.HomeDir+"/.local/share/keyrings" {
+		t.Fatalf("antigravity mounts: %v", ms)
+	}
+	as, err := m.LoginSpec("antigravity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if as.Cmd[0] != "brine-keyring" || !strings.Contains(strings.Join(as.Cmd, " "), "agy login --no-browser && agy login --status") {
+		t.Fatalf("antigravity sign-in: %v", as.Cmd)
+	}
+	if in := m.LoginDone(ctx, "antigravity"); in.Connected {
+		t.Fatal("antigravity connected without the marker")
 	}
 
 	// GitHub's sign-in is never handed to sessions. It runs without

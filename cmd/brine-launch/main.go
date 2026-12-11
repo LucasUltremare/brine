@@ -177,6 +177,11 @@ func startCmd(args []string) error {
 	if _, ok := secrets["GEMINI_API_KEY"]; ok && *cli == "antigravity" {
 		_ = agyAPIKey()
 	}
+	if *cli == "antigravity" {
+		// Its Google sign-in lives in the system keyring (mounted from the
+		// account's folder); brine-keyring starts one for it.
+		argv = append([]string{"brine-keyring"}, argv...)
+	}
 	if url := os.Getenv("BRINE_MCP_URL"); url != "" {
 		argv = withMCP(*cli, url, argv)
 	} else {

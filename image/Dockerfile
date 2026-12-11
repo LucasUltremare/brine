@@ -40,6 +40,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git tmux ripgrep less procps openssh-client jq python3 unzip xz-utils \
+      dbus dbus-x11 gnome-keyring \
  && rm -rf /var/lib/apt/lists/* \
  # node images ship user 1000 as "node": rename it to "brine"
  && sed -i 's/^node:/brine:/; s#:/home/node:#:/home/brine:#' /etc/passwd \
@@ -119,6 +120,8 @@ RUN git config --system --add safe.directory /workspace \
  && git config --system advice.detachedHead false
 
 COPY image/tmux.conf /etc/brine/tmux.conf
+# A system keyring for CLIs that keep their sign-in in one (Antigravity).
+COPY --chmod=0755 image/brine-keyring /usr/local/bin/brine-keyring
 # CLI hooks report working / waiting / done (brine-launch event). System-level
 # files, owned by root: the user's own settings still apply on top.
 COPY image/etc/claude-managed-settings.json /etc/claude-code/managed-settings.json
