@@ -68,8 +68,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  binaries:
-    needs: meta
+  release:
+    # Builds the binaries and publishes the release in one job (no artifact
+    # storage needed), and only once the image is up: a binary must never
+    # point at an image that does not exist.
+    needs: [meta, image]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -92,31 +95,13 @@ jobs:
           go test ./...
       - name: Build
         run: sh scripts/dist.sh "${{ needs.meta.outputs.version }}" "${{ needs.meta.outputs.image }}"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: brine-binaries
-          path: |
-            dist/release/*.tar.gz
-            dist/release/SHA256SUMS
-
-  release:
-    # Published only once the image is up: a binary must never point at an
-    # image that does not exist.
-    needs: [meta, image, binaries]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: brine-binaries
-          path: release
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.meta.outputs.version }}
           IMAGE: ${{ needs.meta.outputs.image }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release/* \
+          gh release create "$GITHUB_REF_NAME" dist/release/*.tar.gz dist/release/SHA256SUMS \
             --title "Brine $VERSION" \
             --notes "Install or update on Linux and macOS:
 
