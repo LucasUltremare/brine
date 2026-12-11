@@ -97,6 +97,11 @@ export function SessionsPage({ route, view, onError }: { route: Route; view: Vie
   const canCreate = !readOnly && (projects.length > 0 || github);
   useEffect(() => {
     if (!canCreate) return;
+    // "/?new=1" opens the new session dialog (the desktop menu bar links here).
+    if (new URLSearchParams(location.search).get("new") === "1") {
+      history.replaceState(null, "", location.pathname);
+      setCreating(true);
+    }
     const onNew = () => setCreating(true);
     window.addEventListener(NEW_SESSION_EVENT, onNew);
     return () => window.removeEventListener(NEW_SESSION_EVENT, onNew);

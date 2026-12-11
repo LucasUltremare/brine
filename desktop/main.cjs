@@ -4,13 +4,24 @@
 // the app leaves the daemon and its sessions running.
 "use strict";
 
-const { app, BrowserWindow, Menu, Tray, nativeImage, shell, session } = require("electron");
+const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell, session } = require("electron");
 const { execFile } = require("node:child_process");
 const http = require("node:http");
+const os = require("node:os");
 const path = require("node:path");
-const { dataDir, isBrineURL, isExternalOK, searchPath, trayModel } = require("./lib.cjs");
+const {
+  activityKey,
+  dataDir,
+  errorText,
+  isBrineURL,
+  isExternalOK,
+  menuSpec,
+  searchPath,
+  trayModel,
+} = require("./lib.cjs");
 
 const POLL_MS = 3000;
+const USAGE_MS = 60_000; // disk usage is not free to compute (the daemon caches it a minute)
 const env = { ...process.env, PATH: searchPath() };
 const brineBin = process.env.BRINE_BIN || "brine";
 const socket = path.join(dataDir(env), "brined.sock");
@@ -21,6 +32,9 @@ let origin = "http://127.0.0.1:7433";
 let signInLink = null;
 let quitting = false;
 let lastModel = null;
+let usage = null;
+let usageAt = 0;
+let busy = false; // an action from the menu is running
 
 function brine(args) {
   return new Promise((resolve, reject) => {
@@ -31,24 +45,34 @@ function brine(args) {
   });
 }
 
-/** GET on the daemon's Unix socket (the computer's owner; no token needed). */
-function api(p) {
+/**
+ * A call to the daemon over its Unix socket (the computer's owner; no token
+ * needed, and nothing leaves this computer). The daemon audits every change.
+ */
+function api(p, method = "GET", body = undefined, timeout = 5000) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ socketPath: socket, path: p, method: "GET", timeout: 5000 }, (res) => {
-      let body = "";
+    const data = body === undefined ? null : JSON.stringify(body);
+    const headers = data ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) } : {};
+    const req = http.request({ socketPath: socket, path: p, method, headers, timeout }, (res) => {
+      let text = "";
       res.setEncoding("utf8");
-      res.on("data", (c) => (body += c));
+      res.on("data", (c) => (text += c));
       res.on("end", () => {
-        if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}`));
+        let json = null;
         try {
-          resolve(JSON.parse(body));
-        } catch (e) {
-          reject(e);
+          json = text ? JSON.parse(text) : null;
+        } catch {
+          // not JSON: reported below by status
         }
+        if (res.statusCode < 200 || res.statusCode > 299) {
+          return reject(new Error((json && typeof json.error === "string" && json.error) || `HTTP ${res.statusCode}`));
+        }
+        resolve(json);
       });
     });
-    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("timeout", () => req.destroy(new Error("Brine did not answer in time")));
     req.on("error", reject);
+    if (data) req.write(data);
     req.end();
   });
 }
@@ -115,49 +139,129 @@ function trayIcon() {
   return img;
 }
 
-function buildMenu(m) {
-  const loginOn = app.getLoginItemSettings().openAtLogin;
-  const sessions = m.items.length
-    ? m.items.map((i) => ({ label: i.label, click: () => show(i.path) }))
-    : [{ label: "No live sessions", enabled: false }];
-  if (m.more) sessions.push({ label: `${m.more} more…`, click: () => show("/live") });
-  return Menu.buildFromTemplate([
-    { label: m.waiting ? `${m.waiting} waiting for you` : `${m.live} live`, enabled: false },
-    { type: "separator" },
-    ...sessions,
-    { type: "separator" },
-    { label: "Open Brine", click: () => show("/") },
-    { label: "New session…", click: () => show("/") },
-    { label: "Pair a phone…", click: () => show("/settings/devices") },
-    { label: "Storage", click: () => show("/settings/storage") },
-    { type: "separator" },
-    {
-      label: "Open at login",
-      type: "checkbox",
-      checked: loginOn,
-      click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked, openAsHidden: true }),
-    },
-    { label: "Quit Brine window (sessions keep running)", click: () => app.quit() },
-  ]);
+/** Turns the menu spec from lib.cjs into an Electron menu; its actions run here. */
+function toTemplate(items) {
+  return items.map((i) => {
+    const { action, submenu, ...item } = i;
+    if (submenu) item.submenu = toTemplate(submenu);
+    if (action) item.click = (menuItem) => void run(action, menuItem);
+    return item;
+  });
 }
 
+function buildMenu(m) {
+  return Menu.buildFromTemplate(toTemplate(menuSpec(m, { openAtLogin: app.getLoginItemSettings().openAtLogin })));
+}
+
+function fail(title, e) {
+  void dialog.showMessageBox({ type: "warning", message: title, detail: errorText(e), buttons: ["OK"] });
+}
+
+async function run(a, menuItem) {
+  switch (a.do) {
+    case "open":
+      return show(a.path);
+    case "new-session":
+      return show("/?new=1");
+    case "login-item":
+      return app.setLoginItemSettings({ openAtLogin: menuItem.checked, openAsHidden: true });
+    case "quit":
+      return app.quit();
+  }
+  // The rest change something: one at a time, then the menu refreshes.
+  if (busy) return;
+  busy = true;
+  try {
+    if (a.do === "answer") await answer(a);
+    else if (a.do === "stop-autopilot") await stopAutopilot();
+    else if (a.do === "publish") await publish(a);
+  } finally {
+    busy = false;
+    lastModel = null;
+    void refresh();
+  }
+}
+
+/** Allow or Deny, but only if the session still waits on the prompt the menu showed. */
+async function answer(a) {
+  const id = encodeURIComponent(a.id);
+  try {
+    const list = await api("/api/v1/sessions"); // the list carries attention and the prompt
+    const s = (Array.isArray(list) ? list : []).find((x) => x && x.id === a.id);
+    if (!s || s.attention !== "waiting" || !a.key || activityKey(s.activity) !== a.key) {
+      await dialog.showMessageBox({
+        type: "info",
+        message: `${a.name} is no longer waiting on that prompt`,
+        detail: "Nothing was sent. Open the session to see what it asks now.",
+        buttons: ["OK"],
+      });
+      return;
+    }
+    await api(`/api/v1/sessions/${id}/answer`, "POST", { allow: a.allow });
+  } catch (e) {
+    fail(`Could not ${a.allow ? "allow" : "deny"} in ${a.name}`, e);
+  }
+}
+
+async function stopAutopilot() {
+  try {
+    await api("/api/v1/agent", "PUT", { mode: "assist" }); // the default: stopping and publishing ask again
+  } catch (e) {
+    fail("Could not stop autopilot", e);
+  }
+}
+
+async function publish(a) {
+  const { response } = await dialog.showMessageBox({
+    type: "question",
+    message: `Publish ${a.name}?`,
+    detail: a.branch
+      ? `Pushes the branch ${a.branch} to the project's remote.`
+      : "Pushes its branch to the project's remote.",
+    buttons: ["Publish", "Cancel"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (response !== 0) return;
+  try {
+    await api(`/api/v1/sessions/${encodeURIComponent(a.id)}/publish`, "POST", {}, 120_000);
+    await dialog.showMessageBox({ type: "info", message: `${a.name} is published`, buttons: ["OK"] });
+  } catch (e) {
+    fail(`Could not publish ${a.name}`, e);
+  }
+}
+
+let refreshing = false;
+
 async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
   let m;
   try {
-    m = trayModel(await api("/api/v1/sessions"));
+    const sessions = await api("/api/v1/sessions");
+    const agent = await api("/api/v1/agent").catch(() => null); // no orchestrator: no autopilot
+    if (Date.now() - usageAt > USAGE_MS) {
+      usageAt = Date.now();
+      // In the background: the next refresh shows it.
+      void api("/api/v1/storage", "GET", undefined, 30_000)
+        .then((u) => (usage = u))
+        .catch(() => {});
+    }
+    m = trayModel(sessions, { agent, usage, host: os.hostname() });
   } catch {
-    m = { waiting: 0, live: 0, more: 0, items: [], offline: true };
+    m = { offline: true, live: 0, waitingCount: 0 };
+  } finally {
+    refreshing = false;
   }
   const key = JSON.stringify(m);
   if (key === lastModel) return;
   lastModel = key;
+  const n = m.waitingCount;
   if (process.platform === "darwin") {
-    tray.setTitle(m.waiting ? ` ${m.waiting}` : "");
-    app.setBadgeCount(m.waiting);
+    tray.setTitle(n ? ` ${n}` : "");
+    app.setBadgeCount(n);
   }
-  tray.setToolTip(
-    m.offline ? "Brine is not running" : m.waiting ? `Brine · ${m.waiting} waiting` : `Brine · ${m.live} live`,
-  );
+  tray.setToolTip(m.offline ? "Brine is not running" : n ? `Brine · ${n} waiting` : `Brine · ${m.live} live`);
   tray.setContextMenu(buildMenu(m));
 }
 

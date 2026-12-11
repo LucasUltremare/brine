@@ -5,8 +5,20 @@ around the page the local daemon already serves; everything else lives in `brine
 
 - Its own window, without an address bar. Navigation is locked to the local Brine; other
   `https` links open in your browser.
-- A menu bar icon with the live sessions (the ones that need you first), a "waiting" count
-  next to the icon and on the Dock, and shortcuts to New session, Pair a phone and Storage.
+- A menu bar icon (tray on Linux) laid out like `docs/design/menubar.html`, with a "waiting"
+  count next to the icon and on the Dock:
+  - the computer's name and how many sessions are live, and Settings;
+  - "Autopilot is running" with Stop autopilot (back to Assist) when autopilot is on;
+  - each session waiting for you, with the prompt it asks about and Allow, Deny and Open. The
+    answer is sent only if the session still waits on that same prompt;
+  - the live sessions with their state (Working, Live, Running, Paused), and the finished ones
+    with Open and Publish… (asks first);
+  - New session, Open Brine, Pair a phone, then the disk Brine uses with Clean up.
+
+  It talks only to the local daemon, over its owner-only Unix socket; every change it makes is
+  audited by the daemon like one from the web UI. Names from the daemon are cleaned and
+  shortened before they reach a menu label.
+
 - Native notifications when a session needs you or finishes. Closing the window only hides
   it, so notifications keep coming.
 - Starts the daemon (`brine start`) when it is not running. Quitting the app leaves the
