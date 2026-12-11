@@ -55,7 +55,9 @@ type provider struct {
 	methods  []string
 	// Device sign-in: the command, where its folder is mounted, and the file
 	// that exists once the sign-in finished.
-	loginCmd   []string
+	loginCmd []string
+	// loginEnv is added to the sign-in container's environment.
+	loginEnv   map[string]string
 	mountAt    string
 	signedFile string
 	// Pasted secrets: the variable each method becomes for the CLI.
@@ -94,6 +96,12 @@ var providers = []provider{
 	{
 		id: "github", name: "GitHub", methods: []string{MethodDevice},
 		loginCmd: []string{"gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"},
+		// No prompts: gh's questions wait behind a terminal colour query
+		// (OSC 11) that the web terminal never answers, so Enter is lost and
+		// the sign-in hangs. Without them gh prints the code and the link
+		// straight away. Its git setup is not needed: Brine passes
+		// `gh auth git-credential` to git itself.
+		loginEnv: map[string]string{"GH_PROMPT_DISABLED": "1"},
 		mountAt:  env.HomeDir + "/.config/gh", signedFile: "hosts.yml",
 		authMode: map[string]string{MethodDevice: "github"},
 	},
@@ -366,6 +374,9 @@ func (m *Manager) LoginSpec(id string) (env.Spec, error) {
 		Limits:    env.Limits{CPUs: 1, MemoryMB: 1024, PIDs: 256},
 		Cmd:       p.loginCmd,
 		HomeTmpfs: true,
+	}
+	for k, v := range p.loginEnv {
+		s.Env[k] = v
 	}
 	if p.mountAt != "" {
 		if err := os.MkdirAll(m.Dir(id), 0o700); err != nil {

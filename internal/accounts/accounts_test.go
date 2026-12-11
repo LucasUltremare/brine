@@ -196,9 +196,14 @@ func TestDeviceSignIn(t *testing.T) {
 		t.Fatal("only codex sessions get a sign-in folder")
 	}
 
-	// GitHub's sign-in is never handed to sessions.
-	if _, err := m.LoginSpec("github"); err != nil {
+	// GitHub's sign-in is never handed to sessions. It runs without
+	// prompts, which the web terminal cannot answer.
+	gs, err := m.LoginSpec("github")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if gs.Env["GH_PROMPT_DISABLED"] != "1" || gs.Env["TERM"] == "" {
+		t.Fatalf("github sign-in env: %v", gs.Env)
 	}
 	if err := os.WriteFile(filepath.Join(m.Dir("github"), "hosts.yml"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)

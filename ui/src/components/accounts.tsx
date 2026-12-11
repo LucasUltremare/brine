@@ -354,7 +354,7 @@ function ConnectSheet({
                       <>
                         Start the sign-in. It runs the official <span className="code">gh auth login</span>.
                       </>,
-                      <>Answer its question with Enter, then open github.com/login/device and type the code.</>,
+                      <>Open github.com/login/device, on any device, and type the one-time code it shows.</>,
                       <>Approve. This window updates by itself.</>,
                     ]}
               </Steps>
