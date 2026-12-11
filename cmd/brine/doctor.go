@@ -47,15 +47,19 @@ func doctorCmd(args []string) error {
 		ok(fmt.Sprintf("Container runtime: %s (%s %s)", info.Flavor, info.Backend, info.Version))
 		if wsl && info.Flavor == "docker-desktop" {
 			warn("Docker Desktop from WSL: sessions work, but the Brine agent's container may not reach Brine's MCP endpoint.",
-				"Docker Engine installed inside WSL is recommended (get.sh --install-deps does it).")
+				"Podman installed inside WSL is recommended (get.sh --install-deps does it).")
 		}
 		if !info.Rootless {
 			warn("The runtime is not rootless: a container escape would be root on this machine.",
 				"Podman rootless is recommended on Linux. On macOS the runtime runs inside a VM, which limits this.")
 		}
 		if present, err := b.ImagePresent(ctx, image); err != nil || !present {
-			bad("Session image "+image+" is missing.",
-				"Build it once: docker build -f image/Dockerfile -t "+image+" . (in the brine source folder; podman build works too)")
+			fix := "Build it once: " + info.Backend + " build -f image/Dockerfile -t " + image + " . (in the brine source folder)"
+			if first, _, ok := strings.Cut(image, "/"); ok && strings.ContainsAny(first, ".:") {
+				// A published image (ghcr.io/...): a release install pulls it.
+				fix = "Pull it: " + info.Backend + " pull " + image + " (Brine also tries on start; a private package needs " + info.Backend + " login first)"
+			}
+			bad("Session image "+image+" is missing.", fix)
 		} else {
 			ok("Session image: " + image)
 		}
