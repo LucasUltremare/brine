@@ -63,6 +63,7 @@ func TestViewOnlyDevice(t *testing.T) {
 		{"DELETE", "/api/v1/devices/d-x"},
 		{"PATCH", "/api/v1/settings"},
 		{"POST", "/api/v1/approvals/a-1"},
+		{"POST", "/api/v1/sessions/s-1/pr"},
 		{"GET", "/api/v1/accounts/claude/sign-in"},
 		{"GET", "/api/v1/mcp/token"},
 	} {

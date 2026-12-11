@@ -145,6 +145,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/sessions/{id}/answer", s.answerSession)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/changes", s.sessionChanges)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/publish", s.publish)
+	mux.HandleFunc("GET /api/v1/sessions/{id}/pr", s.sessionPR)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/pr", s.openPR)
 	mux.HandleFunc("GET /api/v1/mcp/token", s.mcpToken)
 	mux.HandleFunc("POST /api/v1/mcp/token", s.mcpToken)
 	mux.HandleFunc("GET /api/v1/push/key", s.pushKey)

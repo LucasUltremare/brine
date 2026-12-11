@@ -301,6 +301,15 @@ export const api = {
     call<{ taken_over: boolean }>("POST", `/api/v1/sessions/${id(s)}/takeover`, { on }),
   publish: (s: string, to?: string) =>
     call<{ result: string }>("POST", `/api/v1/sessions/${id(s)}/publish`, to ? { to } : {}),
+  /** The pull request opened from a session (url ""), with a suggested title and body when asked. */
+  pullRequest: (s: string, draft = false) =>
+    call<{ url: string; title?: string; body?: string }>(
+      "GET",
+      `/api/v1/sessions/${id(s)}/pr${draft ? "?draft=1" : ""}`,
+    ),
+  /** Pushes the session's branch and opens a pull request for it. */
+  openPullRequest: (s: string, pr: { title: string; body: string; draft: boolean }) =>
+    call<{ url: string }>("POST", `/api/v1/sessions/${id(s)}/pr`, pr, 5 * 60_000),
   pushKey: () => call<{ key: string; available: boolean }>("GET", "/api/v1/push/key"),
   pushSubscribe: (sub: PushKeys, mutes: string[]) => call<void>("POST", "/api/v1/push/subscribe", { ...sub, mutes }),
   pushMutes: (endpoint: string, mutes: string[]) => call<void>("PUT", "/api/v1/push/mutes", { endpoint, mutes }),

@@ -24,6 +24,7 @@ import {
 import { CLI_COLOR, CliCube } from "../components/cli-cube";
 import { DeleteSessionSheet, MoveSheet, NewSessionSheet } from "../components/dialogs";
 import { AskBar } from "../components/ask-bar";
+import { PRLink, PullRequestSheet, usePullRequest } from "../components/pull-request";
 import { Icon } from "../components/icons";
 import { MenuButton } from "../components/menu";
 import { useAccounts } from "../lib/accounts";
@@ -302,6 +303,8 @@ function SessionCard({
   onMove: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [prOpen, setPROpen] = useState(false);
+  const [pr, setPR] = usePullRequest(s);
   const readOnly = useReadOnly();
   const prefs = usePrefs();
   const muted = prefs.mutes.includes(s.id);
@@ -364,7 +367,7 @@ function SessionCard({
           <span className="trunc">{s.error}</span>
         </div>
       ) : (
-        <CardStatus session={s} onError={onError} />
+        <CardStatus session={s} onError={onError} pr={pr} onOpenPR={readOnly ? undefined : () => setPROpen(true)} />
       )}
       <div className={cn("meters", !running && "off")}>
         {running && s.stats ? (
@@ -437,6 +440,15 @@ function SessionCard({
               : [
                   "sep" as const,
                   { label: "Move to folder…", icon: "folder" as const, onSelect: onMove },
+                  ...(s.project === AGENT_PROJECT
+                    ? []
+                    : [
+                        {
+                          label: pr ? "Open pull request again…" : "Open pull request…",
+                          icon: "upload" as const,
+                          onSelect: () => setPROpen(true),
+                        },
+                      ]),
                   {
                     label: "Copy attach command",
                     icon: "copy" as const,
@@ -450,12 +462,24 @@ function SessionCard({
           ]}
         />
       </div>
+      {prOpen ? <PullRequestSheet session={s} onClose={() => setPROpen(false)} onOpened={setPR} /> : null}
     </article>
   );
 }
 
 /** The line under a card's title: the prompt it waits on, what it does, what it changed. */
-function CardStatus({ session: s, onError }: { session: Session; onError: (m: string) => void }) {
+function CardStatus({
+  session: s,
+  onError,
+  pr,
+  onOpenPR,
+}: {
+  session: Session;
+  onError: (m: string) => void;
+  pr: string;
+  /** Left out when this device may not change anything. */
+  onOpenPR?: () => void;
+}) {
   const phase = phaseOf(s);
   const changes = useChanges(phase === "done" ? s : null);
   const act = s.activity ? activityText(s.activity) : null;
@@ -473,6 +497,14 @@ function CardStatus({ session: s, onError }: { session: Session; onError: (m: st
     return (
       <div className="act">
         <span className="trunc">{changes ? changesText(changes) : "Finished its turn"}</span>
+        {pr ? (
+          <PRLink url={pr} />
+        ) : onOpenPR && changes && changes.commits > 0 && s.project !== AGENT_PROJECT ? (
+          <button type="button" className="btn sm" onClick={onOpenPR}>
+            <Icon name="upload" size={13} />
+            Open pull request
+          </button>
+        ) : null}
       </div>
     );
   if (phase === "paused")

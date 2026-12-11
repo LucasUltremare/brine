@@ -27,6 +27,7 @@ import { Watermark } from "../lib/watermark";
 import { BrineCube, CliCube } from "../components/cli-cube";
 import { Icon, type IconName } from "../components/icons";
 import { KeyBar } from "../components/key-bar";
+import { PullRequestSheet } from "../components/pull-request";
 import { Sheet } from "../components/sheet";
 import { terminalTheme } from "../components/term-theme";
 import { Meter, StatusChip } from "../components/status";
@@ -138,6 +139,7 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
       .catch((e: Error) => onError(e.message))
       .finally(() => setPublishing(false));
   };
+  const [prOpen, setPROpen] = useState(false);
   const agentSession = session?.project === AGENT_PROJECT;
   const readOnly = useReadOnly();
   const prefs = usePrefs();
@@ -163,6 +165,11 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
           icon: "upload",
           hint: ahead ? `push ${ahead} commit${ahead === 1 ? "" : "s"} to GitHub` : "push to GitHub",
           onSelect: publish,
+        },
+        {
+          label: "Push and open a pull request…",
+          icon: "upload",
+          onSelect: () => setPROpen(true),
         },
         {
           label: "Copy branch name",
@@ -319,6 +326,9 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
           </button>
         ) : null}
       </section>
+      {prOpen && session ? (
+        <PullRequestSheet session={session} onClose={() => setPROpen(false)} onOpened={() => {}} />
+      ) : null}
       <aside className="side hidden w-[280px] shrink-0 xl:flex" aria-label="Other sessions">
         <SessionList current={name} sessions={order} onError={onError} />
       </aside>
