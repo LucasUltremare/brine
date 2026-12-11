@@ -1,0 +1,201 @@
+// Package env manages the isolated environments (containers) that Brine
+// sessions run in. The EnvBackend interface hides the runtime; the OCI
+// implementation covers Podman and Docker-compatible CLIs (Docker, Colima,
+// OrbStack) with one argument set.
+//
+// Hardening rules are strict by default and loosened only where Brine
+// needs it: a session's own clone and home are bind
+// mounted. Nothing else from the host is ever mounted.
+package env
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/LucasUltremare/brine/internal/execx"
+)
+
+const (
+	// LabelKey marks every container Brine creates. Brine only ever lists,
+	// changes or removes containers that carry it.
+	LabelKey = "dev.saltbe.brine"
+	// LabelSession carries the session id.
+	LabelSession = "dev.saltbe.brine.session"
+	// LabelProject carries the project id.
+	LabelProject = "dev.saltbe.brine.project"
+	// LabelInstance identifies the daemon (data dir) that owns the container,
+	// so two Brine instances sharing one runtime never touch each other's.
+	LabelInstance = "dev.saltbe.brine.instance"
+
+	// ContainerUser is the unprivileged user inside every container.
+	ContainerUser = "1000:1000"
+	// Workdir is where the session's clone is mounted.
+	Workdir = "/workspace"
+	// HomeDir is the container user's home (bind mounted per session).
+	HomeDir = "/home/brine"
+)
+
+// Session containers are "brine-s-<12 hex>"; throwaway sign-in containers
+// (Settings → Accounts) are "brine-l-<12 hex>".
+var nameRe = regexp.MustCompile(`^brine-[sl]-[0-9a-f]{12}$`)
+
+// ValidName reports whether name is a container name Brine generates.
+// Callers never act on a container whose name fails this check.
+func ValidName(name string) bool { return nameRe.MatchString(name) }
+
+// ContainerName maps a session id ("s-<12 hex>") to its container name.
+func ContainerName(sessionID string) string { return "brine-" + sessionID }
+
+// LabelLogin marks a throwaway sign-in container with its account.
+const LabelLogin = "dev.saltbe.brine.login"
+
+// Mount is a bind mount from the host into the container.
+type Mount struct {
+	Source   string
+	Target   string
+	ReadOnly bool
+}
+
+// Limits caps a container's resources.
+type Limits struct {
+	CPUs     float64
+	MemoryMB int
+	PIDs     int
+}
+
+// DefaultLimits are applied unless the session asks for others.
+var DefaultLimits = Limits{CPUs: 2, MemoryMB: 4096, PIDs: 1024}
+
+// Spec describes a container to create.
+type Spec struct {
+	Name     string
+	Image    string
+	Hostname string
+	Labels   map[string]string
+	Mounts   []Mount
+	Env      map[string]string // non-secret only; secrets never go through argv
+	Limits   Limits
+	Cmd      []string
+	// HomeTmpfs puts the home directory in memory (sign-in containers), so
+	// nothing the CLI writes there outlives the container.
+	HomeTmpfs bool
+	// HostGateway adds host.docker.internal for the machine running Brine
+	// (the Brine agent reaches the daemon's MCP endpoint through it).
+	HostGateway bool
+	// HostLoopback lets the container reach the host's loopback at
+	// HostLoopbackAddr (rootless Podman with slirp4netns). Only the Brine
+	// agent's machine gets it: the daemon's MCP endpoint listens on loopback.
+	HostLoopback bool
+}
+
+// HostGatewayName is how a container with HostGateway names the host.
+const HostGatewayName = "host.docker.internal"
+
+// HostLoopbackAddr is the host's loopback as a HostLoopback container sees it.
+const HostLoopbackAddr = "10.0.2.2"
+
+// Launch is what a CLI receives when it starts. Secrets travel only on
+// brine-launch's stdin.
+type Launch struct {
+	Secrets  map[string]string
+	AuthMode string // none, subscription, api_key
+}
+
+// Container is one Brine container as the runtime reports it.
+type Container struct {
+	Name      string
+	State     string // running, paused, exited, created, ...
+	SessionID string
+	Instance  string
+}
+
+// Stats is a resource snapshot.
+type Stats struct {
+	CPUPercent float64
+	MemBytes   uint64
+	MemLimit   uint64
+}
+
+// Info describes the detected runtime.
+type Info struct {
+	Backend  string // podman | docker
+	Flavor   string // podman, docker, colima, orbstack, docker-desktop
+	Version  string
+	Rootless bool
+}
+
+// ExecOpts tunes one exec into a container.
+type ExecOpts struct {
+	Stdin   io.Reader
+	Timeout time.Duration
+	Workdir string
+}
+
+// Backend is the isolation runtime.
+type Backend interface {
+	Name() string
+	Detect(ctx context.Context) (Info, error)
+	Create(ctx context.Context, s Spec) error
+	Exec(ctx context.Context, name string, argv []string, o ExecOpts) (execx.Result, error)
+	Pause(ctx context.Context, name string) error
+	Unpause(ctx context.Context, name string) error
+	Stop(ctx context.Context, name string) error
+	Start(ctx context.Context, name string) error
+	Remove(ctx context.Context, name string) error
+	List(ctx context.Context) ([]Container, error)
+	Stats(ctx context.Context, names []string) (map[string]Stats, error)
+	ImagePresent(ctx context.Context, ref string) (bool, error)
+	// AttachCommand is the command that, run on a PTY, attaches an
+	// interactive client to the session's tmux.
+	AttachCommand(name string) (bin string, args []string, env []string, err error)
+	// RunCommand is the command that, run on a PTY, starts a new container
+	// for s in the foreground (removed when its process exits).
+	RunCommand(s Spec) (bin string, args []string, env []string, err error)
+}
+
+var envNameRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
+
+// forbiddenEnv are names that must never be set through container argv:
+// credentials (they travel by stdin, see brine-launch) and variables that
+// change how the system behaves.
+var forbiddenEnv = regexp.MustCompile(`^(PATH|HOME|USER|SHELL|LD_.*|DYLD_.*|.*TOKEN.*|.*SECRET.*|.*PASSWORD.*|.*_KEY|.*API_KEY.*|ANTHROPIC_.*|OPENAI_.*|GEMINI_.*|GOOGLE_.*|DOCKER_.*|CONTAINER_.*)$`)
+
+// Validate checks a spec against the hardening rules before any runtime call.
+func (s Spec) Validate() error {
+	if !ValidName(s.Name) {
+		return fmt.Errorf("invalid container name %q", s.Name)
+	}
+	if s.Image == "" || strings.ContainsAny(s.Image, " \t\n") {
+		return fmt.Errorf("invalid image %q", s.Image)
+	}
+	for _, m := range s.Mounts {
+		if !strings.HasPrefix(m.Source, "/") || !strings.HasPrefix(m.Target, "/") {
+			return fmt.Errorf("mount paths must be absolute: %q -> %q", m.Source, m.Target)
+		}
+		// --mount uses commas as separators; refuse instead of escaping.
+		if strings.ContainsAny(m.Source+m.Target, ",\n\x00") {
+			return fmt.Errorf("mount path contains a forbidden character: %q", m.Source)
+		}
+		for _, bad := range []string{"/var/run/docker.sock", "/run/docker.sock", "/run/podman", "/run/user"} {
+			if strings.HasPrefix(m.Source, bad) {
+				return fmt.Errorf("refusing to mount a runtime socket: %q", m.Source)
+			}
+		}
+		if m.Source == "/" || m.Target == "/" {
+			return fmt.Errorf("refusing to mount the root filesystem")
+		}
+	}
+	for k := range s.Env {
+		if !envNameRe.MatchString(k) || forbiddenEnv.MatchString(k) {
+			return fmt.Errorf("environment variable %q is not allowed in a container spec", k)
+		}
+	}
+	if s.Limits.CPUs <= 0 || s.Limits.MemoryMB < 256 || s.Limits.PIDs < 64 {
+		return fmt.Errorf("limits too low or missing: %+v", s.Limits)
+	}
+	return nil
+}

@@ -1,0 +1,223 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+// Brine's chat runs each turn as one non-interactive call of the official CLI
+// (claude -p, codex exec, gemini -p) with machine-readable output, which the
+// daemon renders as a chat. Every conversation has its own folder under
+// chatRoot, so each CLI keeps (and resumes) its own history there.
+//
+//	brine-launch chat --cli NAME --thread UUID [--resume [ID]]
+//	    stdin: KEY=VALUE secret lines, a line "---", then the message
+//	brine-launch chat-stop --thread UUID
+
+// chatRoot holds the conversations, in the machine's home (which survives
+// restarts), away from the workspace.
+func chatRoot() string {
+	home := os.Getenv("HOME")
+	if home == "" || home == "/" {
+		home = "/home/brine"
+	}
+	return filepath.Join(home, ".brine-chat")
+}
+
+var threadRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// chatPersona is what makes the chat Brine and not a coding agent: it talks,
+// and acts only through Brine's own tools.
+const chatPersona = `You are Brine, the assistant inside Saltbe Brine. You are talking with the
+person in Brine's chat window, not in a terminal.
+
+- Answer in the person's language, briefly, in Markdown.
+- You do not write code or touch files yourself. You act only through the
+  brine tools: list and create sessions, read their screens, send them
+  instructions, wait for them, stop them, publish their branches, look at
+  this computer. Coding is the sessions' job; you plan, dispatch and report.
+- Before a change (starting, stopping, sending input, publishing), say in one
+  line what you are about to do. Brine may ask the person to approve it; if a
+  tool says it is waiting for approval, tell them and wait.
+- When you report on sessions, name them and say what each is doing.`
+
+// readChatInput reads the secrets, then "---", then the message.
+func readChatInput(r io.Reader) (map[string]string, string, error) {
+	br := bufio.NewReader(io.LimitReader(r, 256<<10))
+	var head strings.Builder
+	for {
+		line, err := br.ReadString('\n')
+		if strings.TrimRight(line, "\r\n") == "---" {
+			break
+		}
+		head.WriteString(line)
+		if err != nil {
+			return nil, "", errors.New("chat input has no --- separator")
+		}
+	}
+	secrets, err := readSecrets(strings.NewReader(head.String()))
+	if err != nil {
+		return nil, "", err
+	}
+	msg, err := io.ReadAll(br)
+	if err != nil {
+		return nil, "", err
+	}
+	text := strings.TrimSpace(string(msg))
+	if text == "" {
+		return nil, "", errors.New("empty message")
+	}
+	return secrets, text, nil
+}
+
+// chatArgv builds the CLI call for one turn. resume is "" for the first turn;
+// for Codex it is the thread id Codex reported, for the others any non-empty
+// value.
+func chatArgv(cli, thread, resume, mcpURL string) ([]string, error) {
+	switch cli {
+	case "claude":
+		a := []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+			"--tools", "", "--permission-prompts", "none", "--append-system-prompt", chatPersona}
+		if mcpURL != "" {
+			cfg, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"brine": map[string]any{
+				"type": "http", "url": mcpURL,
+				"headers": map[string]string{"Authorization": "Bearer ${BRINE_MCP_TOKEN}"},
+			}}})
+			a = append(a, "--strict-mcp-config", "--mcp-config", string(cfg), "--allowedTools", "mcp__brine")
+		}
+		if resume != "" {
+			return append(a, "--resume", thread), nil
+		}
+		return append(a, "--session-id", thread), nil
+	case "codex":
+		opts := []string{"--json", "--skip-git-repo-check",
+			"-c", `sandbox_mode="read-only"`,
+			"-c", `approval_policy="never"`}
+		if mcpURL != "" {
+			opts = append(opts,
+				"-c", "mcp_servers.brine.url="+strconv.Quote(mcpURL),
+				"-c", `mcp_servers.brine.bearer_token_env_var="BRINE_MCP_TOKEN"`)
+		}
+		if resume != "" {
+			if !regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`).MatchString(resume) {
+				return nil, errors.New("bad codex thread id")
+			}
+			return append(append([]string{"codex", "exec", "resume"}, opts...), resume, "-"), nil
+		}
+		return append(append([]string{"codex", "exec"}, opts...), "-"), nil
+	case "gemini":
+		a := []string{"gemini", "-p", "", "-o", "stream-json", "--skip-trust"}
+		if mcpURL != "" {
+			a = append(a, "--allowed-mcp-server-names", "brine")
+		}
+		if resume != "" {
+			return append(a, "--resume", "latest"), nil // this conversation's folder holds only its own history
+		}
+		return append(a, "--session-id", thread), nil
+	}
+	return nil, fmt.Errorf("the chat runs claude, codex or gemini, not %q", cli)
+}
+
+func chatPIDFile(thread string) string { return "/tmp/brine-chat-" + thread + ".pid" }
+
+func chatCmd(args []string) error {
+	fs := flag.NewFlagSet("chat", flag.ContinueOnError)
+	cli := fs.String("cli", "", "claude | codex | gemini")
+	thread := fs.String("thread", "", "conversation id (UUID)")
+	resume := fs.String("resume", "", "continue the conversation (Codex: its thread id)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if !threadRe.MatchString(*thread) {
+		return errors.New("bad --thread")
+	}
+	secrets, text, err := readChatInput(os.Stdin)
+	if err != nil {
+		return err
+	}
+	argv, err := chatArgv(*cli, *thread, *resume, os.Getenv("BRINE_MCP_URL"))
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(chatRoot(), *thread)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	// The persona also lives where each CLI reads project instructions, for
+	// the CLIs that have no system-prompt flag.
+	for _, f := range []string{"AGENTS.md", "GEMINI.md"} {
+		_ = os.WriteFile(filepath.Join(dir, f), []byte(chatPersona+"\n"), 0o600)
+	}
+	env := append(os.Environ(), "BRINE_CLI="+*cli, "BRINE_CHAT=1", "NO_COLOR=1",
+		// Brine's tools hold a call open while they wait for a session or
+		// for the person's approval; Claude Code's own limit is shorter.
+		"MCP_TOOL_TIMEOUT=900000")
+	if key, ok := secrets["OPENAI_API_KEY"]; ok && *cli == "codex" {
+		delete(secrets, "OPENAI_API_KEY")
+		// In the machine's home, so the conversation can be resumed after
+		// a restart.
+		home, err := codexAPILoginAt(filepath.Join(chatRoot(), ".codex"), key)
+		if err != nil {
+			return err
+		}
+		env = append(env, "CODEX_HOME="+home)
+	}
+	if _, ok := secrets["GEMINI_API_KEY"]; ok && *cli == "gemini" {
+		_ = geminiAPIKey()
+	}
+	if url := os.Getenv("BRINE_MCP_URL"); url != "" && *cli == "gemini" {
+		_ = geminiMCP(url)
+	}
+	for k, v := range secrets {
+		env = append(env, k+"="+v)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader(text)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // chat-stop ends the whole group
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	_ = os.WriteFile(chatPIDFile(*thread), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	err = cmd.Wait()
+	_ = os.Remove(chatPIDFile(*thread))
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		os.Exit(ee.ExitCode())
+	}
+	return err
+}
+
+func chatStopCmd(args []string) error {
+	fs := flag.NewFlagSet("chat-stop", flag.ContinueOnError)
+	thread := fs.String("thread", "", "conversation id")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if !threadRe.MatchString(*thread) {
+		return errors.New("bad --thread")
+	}
+	b, err := os.ReadFile(chatPIDFile(*thread))
+	if err != nil {
+		return nil // not running
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 {
+		return nil
+	}
+	return syscall.Kill(-pid, syscall.SIGTERM)
+}

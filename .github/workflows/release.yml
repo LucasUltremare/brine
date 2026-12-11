@@ -1,0 +1,127 @@
+name: Release
+
+# Push a tag like v0.2.0 to publish:
+#   - the `brine` binary for Linux and macOS (amd64, arm64), as tarballs with
+#     SHA256SUMS (scripts/dist.sh),
+#     on the GitHub release of that tag;
+#   - the session image, ghcr.io/<owner>/brine-base:<version> (and :latest),
+#     for linux/amd64 and linux/arm64.
+# Each binary uses the image of its own version, so the two always match.
+# scripts/get-release.sh installs from here.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: brine-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      image: ${{ steps.v.outputs.image }}
+    steps:
+      - id: v
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          case "$version" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "tag must look like v1.2.3, got $tag" >&2; exit 1 ;;
+          esac
+          owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$owner/brine-base" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: image/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ needs.meta.outputs.image }}:${{ needs.meta.outputs.version }}
+            ${{ needs.meta.outputs.image }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  binaries:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: pnpm install --frozen-lockfile
+      # The web UI is embedded in the binary.
+      - run: pnpm --filter brine-ui build
+      - name: Test
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test ./...
+      - name: Build
+        run: sh scripts/dist.sh "${{ needs.meta.outputs.version }}" "${{ needs.meta.outputs.image }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brine-binaries
+          path: |
+            dist/release/*.tar.gz
+            dist/release/SHA256SUMS
+
+  release:
+    # Published only once the image is up: a binary must never point at an
+    # image that does not exist.
+    needs: [meta, image, binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: brine-binaries
+          path: release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          IMAGE: ${{ needs.meta.outputs.image }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "Brine $VERSION" \
+            --notes "Install or update on Linux and macOS:
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/get-release.sh | sh
+          \`\`\`
+
+          Session image: \`$IMAGE:$VERSION\`"

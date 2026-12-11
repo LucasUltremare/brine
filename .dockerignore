@@ -1,0 +1,6 @@
+# The session image needs only go.mod, go.sum, cmd/brine-launch and image/.
+*
+!go.mod
+!go.sum
+!cmd/brine-launch/
+!image/

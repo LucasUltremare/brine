@@ -1,0 +1,19 @@
+# dependencies
+node_modules/
+
+# builds and caches
+dist/
+coverage/
+*.tsbuildinfo
+
+# env files: never committed
+.env
+.env.*
+
+# misc
+.DS_Store
+*.log
+
+# UI bundle (embedded into the Go binary at build time)
+internal/web/ui/*
+!internal/web/ui/README.md

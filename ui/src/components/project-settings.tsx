@@ -1,0 +1,168 @@
+import { useState, type FormEvent } from "react";
+import { useAgentInfo } from "../lib/agent";
+import { api } from "../lib/api";
+import { useFeed } from "../lib/feed";
+import { navigate } from "../lib/router";
+import { AGENT_PROJECT, plural, type Project } from "../lib/sessions";
+import { Icon } from "./icons";
+import { Field, Sheet } from "./sheet";
+import { Switch } from "./status";
+
+/** A project's name, folder, default-branch pushes, and removal. */
+export function ProjectSettingsSheet({
+  project: p,
+  onClose,
+  onError,
+}: {
+  project: Project;
+  onClose: () => void;
+  onError: (m: string) => void;
+}) {
+  const { sessions } = useFeed();
+  const { info, set } = useAgentInfo();
+  const [name, setName] = useState(p.name);
+  const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState<"ask" | "busy" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const own = p.name !== AGENT_PROJECT;
+  // Live sessions; the server also counts the trash (restoring needs the project).
+  const used = [...sessions.values()].filter((s) => s.project_id === p.id).length;
+
+  const rename = (e: FormEvent) => {
+    e.preventDefault();
+    const next = name.trim();
+    if (!next || next === p.name) return;
+    setSaving(true);
+    setError(null);
+    api
+      .renameProject(p.id, next)
+      .then((q) => {
+        if (location.pathname === `/p/${encodeURIComponent(p.name)}`)
+          navigate(`/p/${encodeURIComponent(q.name)}`, true);
+        onClose();
+      })
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setSaving(false));
+  };
+  const remove = () => {
+    setRemoving("busy");
+    api
+      .removeProject(p.id)
+      .then(() => {
+        onClose();
+        navigate("/");
+      })
+      .catch((err: Error) => {
+        setError(err.message);
+        setRemoving(null);
+      });
+  };
+
+  return (
+    <Sheet title="Project settings" onClose={onClose}>
+      <div className="space-y-5">
+        <p className="sub -mt-2">
+          {plural(used, "session")}
+          {own ? "" : " · Brine's own workspace: it cannot be renamed or removed."}
+        </p>
+        <form onSubmit={rename} className="space-y-2">
+          <Field label="Name">
+            <div className="flex gap-2">
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value.toLowerCase())}
+                pattern="[a-z0-9][a-z0-9\-]{0,39}"
+                disabled={!own}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                className="field mono min-w-0 flex-1"
+              />
+              {own ? (
+                <button type="submit" className="btn" disabled={saving || !name.trim() || name.trim() === p.name}>
+                  {saving ? "Saving…" : "Rename"}
+                </button>
+              ) : null}
+            </div>
+          </Field>
+        </form>
+        <Field label="Folder" hint="Sessions start from a copy of this repository; it is never changed by them.">
+          <div className="flex items-center gap-2">
+            <code className="field mono trunc flex-1 select-all">{p.host_path}</code>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Copy the folder path"
+              title="Copy"
+              onClick={() => void navigator.clipboard?.writeText(p.host_path)}
+            >
+              <Icon name="copy" size={15} />
+            </button>
+          </div>
+        </Field>
+        {own ? (
+          <div className="card p-3.5">
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="h3 text-[13.5px]">Allow pushes to the default branch without asking</p>
+                <p className="sub mt-1">
+                  Off by default. Brine and its sessions may then push to the default branch here. Force pushes are
+                  never made.
+                </p>
+              </div>
+              <Switch
+                label="Allow pushes to the default branch without asking"
+                on={!!info?.default_push[p.id]}
+                disabled={!info}
+                onChange={(v) =>
+                  void api
+                    .setDefaultPush(p.id, v)
+                    .then(set)
+                    .catch((e: Error) => onError(e.message))
+                }
+              />
+            </div>
+            <p className="sub mt-2 text-[11.5px]">
+              Commits are always allowed. Publishing a session&apos;s own branch never needs this switch.
+            </p>
+          </div>
+        ) : null}
+        {error ? <p className="sub c-red">{error}</p> : null}
+        {own ? (
+          <div className="flex items-center gap-2 border-t border-[var(--line)] pt-4">
+            {removing ? (
+              <>
+                <span className="sub flex-1">Brine forgets {p.name}. The folder on disk stays.</span>
+                <button type="button" className="btn sm" onClick={() => setRemoving(null)}>
+                  Cancel
+                </button>
+                <button type="button" className="btn sm danger" disabled={removing === "busy"} onClick={remove}>
+                  Remove
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn sm danger"
+                  disabled={used > 0}
+                  title={used > 0 ? "Delete its sessions first, in the trash too" : undefined}
+                  onClick={() => setRemoving("ask")}
+                >
+                  Remove project…
+                </button>
+                {used > 0 ? (
+                  <span className="sub">Delete its {plural(used, "session")} first, in the trash too.</span>
+                ) : null}
+                <span className="flex-1" />
+                <button type="button" className="btn sm" onClick={onClose}>
+                  Done
+                </button>
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </Sheet>
+  );
+}

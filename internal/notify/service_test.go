@@ -1,0 +1,45 @@
+package notify
+
+import (
+	"testing"
+	"time"
+
+	"github.com/LucasUltremare/brine/internal/events"
+)
+
+func TestMessageFor(t *testing.T) {
+	m, sid, ok := MessageFor(events.Event{Type: "session.attention", Data: map[string]any{"id": "s-1", "name": "api 3", "state": "waiting"}})
+	if !ok || sid != "s-1" || m.Title != "api 3 needs you" || m.URL != "/s/api%203" {
+		t.Fatalf("waiting: %+v %q %v", m, sid, ok)
+	}
+	// The tool shows; the command (it could hold a secret) does not.
+	m, _, _ = MessageFor(events.Event{Type: "session.attention", Data: map[string]any{"id": "s-1", "name": "api", "state": "waiting",
+		"activity": map[string]any{"tool": "Bash", "detail": "curl -H 'Authorization: secret'"}}})
+	if m.Body != "Asks permission to use Bash." {
+		t.Fatalf("waiting with activity: %+v", m)
+	}
+	if m, _, ok := MessageFor(events.Event{Type: "session.attention", Data: map[string]any{"id": "s-1", "name": "api", "state": "done"}}); !ok || m.Title != "api is done" {
+		t.Fatalf("done: %+v", m)
+	}
+	if _, _, ok := MessageFor(events.Event{Type: "session.attention", Data: map[string]any{"id": "s-1", "name": "api", "state": "working"}}); ok {
+		t.Fatal("working should not push")
+	}
+	m, sid, ok = MessageFor(events.Event{Type: "approval.requested", Data: map[string]any{"id": "a-1", "action": "host_exec", "target": "/home"}})
+	if !ok || sid != "" || m.Body != "The Brine agent asks to run a command on this computer · /home" {
+		t.Fatalf("approval: %+v", m)
+	}
+	if _, _, ok := MessageFor(events.Event{Type: "session.updated", Data: map[string]any{}}); ok {
+		t.Fatal("other events should not push")
+	}
+}
+
+func TestFreshCoalesces(t *testing.T) {
+	s := &Service{Quiet: 50 * time.Millisecond}
+	if !s.fresh("a") || s.fresh("a") || !s.fresh("b") {
+		t.Fatal("coalescing")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if !s.fresh("a") {
+		t.Fatal("quiet period never ended")
+	}
+}

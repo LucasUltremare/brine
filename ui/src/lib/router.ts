@@ -1,0 +1,106 @@
+// A tiny router: a handful of routes are not worth a dependency.
+import { useSyncExternalStore } from "react";
+
+const listeners = new Set<() => void>();
+window.addEventListener("popstate", () => listeners.forEach((l) => l()));
+
+export function navigate(path: string, replace = false): void {
+  if (path === location.pathname) return;
+  if (replace) history.replaceState(null, "", path);
+  else history.pushState(null, "", path);
+  listeners.forEach((l) => l());
+}
+
+export function usePath(): string {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => location.pathname,
+  );
+}
+
+/** Which sessions the list shows. */
+export type View =
+  | { kind: "all" }
+  | { kind: "live" }
+  | { kind: "unfiled" }
+  | { kind: "folder"; id: string }
+  | { kind: "project"; name: string };
+
+export type SettingsTab =
+  "accounts" | "agent" | "devices" | "notifications" | "network" | "storage" | "theme" | "updates" | "account";
+export const SETTINGS_TABS: SettingsTab[] = [
+  "accounts",
+  "agent",
+  "devices",
+  "notifications",
+  "network",
+  "storage",
+  "theme",
+  "updates",
+  "account",
+];
+
+export type Route =
+  | { name: "sessions"; view: View }
+  | { name: "terminal"; session: string }
+  | { name: "brine"; tab: "chat" | "shell"; thread: string | null }
+  | { name: "trash" }
+  | { name: "settings"; tab: SettingsTab }
+  | { name: "welcome" }
+  | { name: "pair" }
+  | { name: "auth" };
+
+export function match(path: string): Route {
+  const seg = path.split("/").filter(Boolean).map(decodeURIComponent);
+  const [a, b] = seg;
+  switch (a) {
+    case undefined:
+      return { name: "sessions", view: { kind: "all" } };
+    case "auth":
+      return { name: "auth" };
+    case "pair":
+      return { name: "pair" };
+    case "welcome":
+      return { name: "welcome" };
+    case "trash":
+      return { name: "trash" };
+    case "live":
+      return { name: "sessions", view: { kind: "live" } };
+    case "unfiled":
+      return { name: "sessions", view: { kind: "unfiled" } };
+    case "f":
+      if (b) return { name: "sessions", view: { kind: "folder", id: b } };
+      break;
+    case "p":
+      if (b) return { name: "sessions", view: { kind: "project", name: b } };
+      break;
+    case "s":
+      if (b) return { name: "terminal", session: b };
+      break;
+    case "brine":
+      if (b === "shell") return { name: "brine", tab: "shell", thread: null };
+      if (b === "c" && seg[2]) return { name: "brine", tab: "chat", thread: seg[2] };
+      return { name: "brine", tab: "chat", thread: null };
+    case "settings":
+      return { name: "settings", tab: SETTINGS_TABS.includes(b as SettingsTab) ? (b as SettingsTab) : "accounts" };
+  }
+  return { name: "sessions", view: { kind: "all" } };
+}
+
+export function viewPath(v: View): string {
+  switch (v.kind) {
+    case "all":
+      return "/";
+    case "live":
+      return "/live";
+    case "unfiled":
+      return "/unfiled";
+    case "folder":
+      return `/f/${encodeURIComponent(v.id)}`;
+    case "project":
+      return `/p/${encodeURIComponent(v.name)}`;
+  }
+}

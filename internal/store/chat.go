@@ -1,0 +1,129 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// ChatThread is one conversation in Brine's chat. It stays with the CLI it
+// started on, since each CLI keeps (and resumes) its own history.
+type ChatThread struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	CLI        string `json:"cli"`
+	CLISession string `json:"-"` // the CLI's own id to resume (Codex)
+	CreatedAt  int64  `json:"created_at"`
+	UpdatedAt  int64  `json:"updated_at"`
+}
+
+// ChatPart is a piece of a message: text, or a tool Brine used.
+type ChatPart struct {
+	Type   string `json:"type"` // text | tool
+	Text   string `json:"text,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Input  string `json:"input,omitempty"`
+	Status string `json:"status,omitempty"` // running | done | error
+	Output string `json:"output,omitempty"`
+}
+
+// ChatMessage is one turn of the person (role user) or of Brine (assistant).
+type ChatMessage struct {
+	ID        string     `json:"id"`
+	ThreadID  string     `json:"thread_id"`
+	Role      string     `json:"role"`
+	Parts     []ChatPart `json:"parts"`
+	Error     string     `json:"error,omitempty"`
+	CreatedAt int64      `json:"created_at"`
+}
+
+// AddChatThread creates a conversation.
+func (s *Store) AddChatThread(ctx context.Context, t ChatThread) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO chat_threads(id,title,cli,cli_session,created_at,updated_at) VALUES(?,?,?,?,?,?)`,
+		t.ID, t.Title, t.CLI, t.CLISession, t.CreatedAt, t.UpdatedAt)
+	return err
+}
+
+// ChatThreads lists conversations, most recent first.
+func (s *Store) ChatThreads(ctx context.Context, limit int) ([]ChatThread, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,title,cli,cli_session,created_at,updated_at FROM chat_threads ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ChatThread{}
+	for rows.Next() {
+		var t ChatThread
+		if err := rows.Scan(&t.ID, &t.Title, &t.CLI, &t.CLISession, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ChatThread returns one conversation.
+func (s *Store) ChatThread(ctx context.Context, id string) (ChatThread, error) {
+	var t ChatThread
+	err := s.db.QueryRowContext(ctx, `SELECT id,title,cli,cli_session,created_at,updated_at FROM chat_threads WHERE id=?`, id).
+		Scan(&t.ID, &t.Title, &t.CLI, &t.CLISession, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	return t, err
+}
+
+// UpdateChatThread saves a conversation's title, CLI session and time.
+func (s *Store) UpdateChatThread(ctx context.Context, t ChatThread) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE chat_threads SET title=?, cli_session=?, updated_at=? WHERE id=?`,
+		t.Title, t.CLISession, t.UpdatedAt, t.ID))
+}
+
+// DeleteChatThread forgets a conversation and its messages.
+func (s *Store) DeleteChatThread(ctx context.Context, id string) error {
+	return affected(s.db.ExecContext(ctx, `DELETE FROM chat_threads WHERE id=?`, id))
+}
+
+// PutChatMessage adds or replaces a message.
+func (s *Store) PutChatMessage(ctx context.Context, m ChatMessage) error {
+	if m.Parts == nil {
+		m.Parts = []ChatPart{}
+	}
+	parts, err := json.Marshal(m.Parts)
+	if err != nil {
+		return err
+	}
+	if m.CreatedAt == 0 {
+		m.CreatedAt = time.Now().UnixMilli()
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO chat_messages(id,thread_id,role,parts,error,created_at) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET parts=excluded.parts, error=excluded.error`,
+		m.ID, m.ThreadID, m.Role, string(parts), m.Error, m.CreatedAt)
+	return err
+}
+
+// ChatMessages lists a conversation's messages, oldest first.
+func (s *Store) ChatMessages(ctx context.Context, threadID string) ([]ChatMessage, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,thread_id,role,parts,error,created_at FROM chat_messages WHERE thread_id=? ORDER BY created_at, rowid`, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ChatMessage{}
+	for rows.Next() {
+		var m ChatMessage
+		var parts string
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.Role, &parts, &m.Error, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(parts), &m.Parts)
+		if m.Parts == nil {
+			m.Parts = []ChatPart{}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

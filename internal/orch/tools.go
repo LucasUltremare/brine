@@ -1,0 +1,565 @@
+package orch
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/LucasUltremare/brine/internal/session"
+	"github.com/LucasUltremare/brine/internal/store"
+)
+
+// Orchestrator runs the MCP tools.
+type Orchestrator struct {
+	M       *session.Manager
+	Gate    *Gate
+	Version string
+	DataDir string
+	// Publish pushes a session's branch (publish.go); nil disables it.
+	Publisher *Publisher
+	Log       *slog.Logger
+}
+
+// Caller is who calls a tool: "mcp" (a token from `brine mcp`) or an agent
+// session.
+type Caller struct {
+	Actor string // for the audit log
+	Self  string // the agent's own session id ("" for external callers)
+}
+
+// Tool is one MCP tool.
+type Tool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+	Annotations map[string]any `json:"annotations,omitempty"`
+	run         func(ctx context.Context, c Caller, args json.RawMessage) (string, error)
+}
+
+func obj(props map[string]any, required ...string) map[string]any {
+	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+func num(desc string) map[string]any { return map[string]any{"type": "integer", "description": desc} }
+
+var readOnly = map[string]any{"readOnlyHint": true}
+
+// Tools lists the tools in a stable order.
+func (o *Orchestrator) Tools() []Tool {
+	sess := str("Session name or id")
+	return []Tool{
+		{Name: "list_projects", Description: "List the git projects sessions can be created in.",
+			InputSchema: obj(map[string]any{}), Annotations: readOnly, run: o.listProjects},
+		{Name: "list_sessions", Description: "List sessions with their CLI, status (running, paused, stopped...), attention (working, waiting = needs the user, done = finished its turn) and branch.",
+			InputSchema: obj(map[string]any{}), Annotations: readOnly, run: o.listSessions},
+		{Name: "session_status", Description: "One session's status, attention, branch and resource use.",
+			InputSchema: obj(map[string]any{"session": sess}, "session"), Annotations: readOnly, run: o.sessionStatus},
+		{Name: "summarize_sessions", Description: "For every running session: its state and the last lines of its screen.",
+			InputSchema: obj(map[string]any{}), Annotations: readOnly, run: o.summarize},
+		{Name: "host_info", Description: "The computer running Brine: OS, CPUs, free disk, container runtime, session slots.",
+			InputSchema: obj(map[string]any{}), Annotations: readOnly, run: o.hostInfo},
+		{Name: "create_session", Description: "Start a new isolated session: a fresh clone of the project on branch brine/<name>, with the CLI running in it. Returns once the CLI has drawn its first screen.",
+			InputSchema: obj(map[string]any{
+				"project": str("Project name (see list_projects)"),
+				"cli":     map[string]any{"type": "string", "enum": []string{"claude", "codex", "gemini", "antigravity", "shell"}},
+				"name":    str("Optional session name (lowercase letters, digits, dashes)"),
+			}, "project", "cli"), run: o.createSession},
+		{Name: "read_output", Description: "The session's screen and recent scrollback, as plain text.",
+			InputSchema: obj(map[string]any{"session": sess, "lines": num("How many lines from the bottom (default 80, max 200)")}, "session"),
+			Annotations: readOnly, run: o.readOutput},
+		{Name: "send_input", Description: "Type into a session's CLI: text is pasted as one block, then Enter is pressed (unless enter is false). keys presses extra keys after it, e.g. [\"Escape\"], [\"Down\",\"Enter\"], [\"C-c\"]. Use it to give the CLI a task or answer its questions.",
+			InputSchema: obj(map[string]any{
+				"session": sess,
+				"text":    str("Text to paste (may be empty when only pressing keys)"),
+				"enter":   map[string]any{"type": "boolean", "description": "Press Enter after the text (default true)"},
+				"keys":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "tmux key names: Enter, Escape, Tab, Up, Down, Left, Right, BSpace, Space, C-c, single letters or digits"},
+			}, "session"), run: o.sendInput},
+		{Name: "wait_for_session", Description: "Wait until the session's CLI is done with its turn or needs the user (or the timeout passes). Returns the state and the last lines of the screen.",
+			InputSchema: obj(map[string]any{"session": sess, "timeout_seconds": num("Default 50, max 120. If it is still working, call again")}, "session"),
+			Annotations: readOnly, run: o.waitFor},
+		{Name: "stop_session", Description: "Stop a session's container. Its clone and branch stay; it can be started again.",
+			InputSchema: obj(map[string]any{"session": sess}, "session"), run: o.stopSession},
+		{Name: "trash_session", Description: "Move a session to the trash (the user can restore it). Permanent deletion is only for the user.",
+			InputSchema: obj(map[string]any{"session": sess}, "session"), run: o.trashSession},
+		{Name: "publish_branch", Description: "Push a session's commits to the project's GitHub repository, on the session's branch (or `to`). Needs the GitHub sign-in in Brine. Never force-pushes.",
+			InputSchema: obj(map[string]any{"session": sess, "to": str("Target branch (default: the session's own branch)")}, "session"), run: o.publishBranch},
+		{Name: "host_exec", Description: "Run a shell command on the computer running Brine (outside any container). Always needs the user's approval. Prefer sessions for coding.",
+			InputSchema: obj(map[string]any{
+				"command":         str("Shell command (sh -c)"),
+				"project":         str("Run in this project's folder (default: the home folder)"),
+				"timeout_seconds": num("Default 60, max 600"),
+			}, "command"), run: o.hostExec},
+	}
+}
+
+// Call runs a tool by name.
+func (o *Orchestrator) Call(ctx context.Context, c Caller, name string, args json.RawMessage) (string, error) {
+	for _, t := range o.Tools() {
+		if t.Name == name {
+			if len(args) == 0 || string(args) == "null" {
+				args = json.RawMessage("{}")
+			}
+			return t.run(ctx, c, args)
+		}
+	}
+	return "", fmt.Errorf("unknown tool %q", name)
+}
+
+func decode(args json.RawMessage, v any) error {
+	d := json.NewDecoder(bytes.NewReader(args))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return fmt.Errorf("bad arguments: %v", err)
+	}
+	return nil
+}
+
+// asJSON formats a tool's answer. Answers are JSON objects, never bare
+// arrays: Gemini CLI reads JSON text as structured content, which MCP
+// requires to be an object.
+func asJSON(v any) (string, error) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	return string(b), err
+}
+
+// gated runs fn after the gate lets it through, and logs the outcome.
+func (o *Orchestrator) gated(ctx context.Context, c Caller, r Request, fn func() (string, error)) (string, error) {
+	r.Actor = c.Actor
+	how, err := o.Gate.Check(ctx, r)
+	if err != nil {
+		var p *PendingError
+		if !errors.As(err, &p) {
+			o.Gate.Audit(ctx, store.AuditEntry{Actor: c.Actor, Action: r.Action, Target: r.Target, Detail: r.Summary, Outcome: "refused: " + err.Error()})
+		}
+		return "", err
+	}
+	out, err := fn()
+	outcome := how
+	if err != nil {
+		outcome += ", failed: " + err.Error()
+	} else {
+		outcome += ", ok"
+	}
+	o.Gate.Audit(ctx, store.AuditEntry{Actor: c.Actor, Action: r.Action, Target: r.Target, Detail: r.Summary, Outcome: outcome})
+	return out, err
+}
+
+// target finds a session the caller may act on: not an agent session, not
+// itself.
+func (o *Orchestrator) target(ctx context.Context, c Caller, name string) (store.Session, error) {
+	x, err := o.M.Get(ctx, name)
+	if err != nil {
+		return x, fmt.Errorf("no session %q", name)
+	}
+	if x.Status == store.StatusTrashed || x.Status == store.StatusDeleted {
+		return x, fmt.Errorf("session %q is %s", name, x.Status)
+	}
+	if x.ID == c.Self || o.M.IsAgent(ctx, x) {
+		return x, errors.New("Brine agent sessions cannot be driven through these tools")
+	}
+	return x, nil
+}
+
+type sessionOut struct {
+	Name      string `json:"name"`
+	Project   string `json:"project"`
+	CLI       string `json:"cli"`
+	Status    string `json:"status"`
+	Attention string `json:"attention,omitempty"`
+	Branch    string `json:"branch"`
+	CreatedBy string `json:"created_by"`
+	TakenOver bool   `json:"taken_over,omitempty"`
+	Error     string `json:"error,omitempty"`
+	CPU       string `json:"cpu,omitempty"`
+	Memory    string `json:"memory,omitempty"`
+}
+
+func viewOut(v session.View) sessionOut {
+	s := sessionOut{Name: v.Name, Project: v.Project, CLI: v.CLI, Status: v.Status, Attention: v.Attention,
+		Branch: v.Branch, CreatedBy: v.CreatedBy, TakenOver: v.TakenOver, Error: v.Error}
+	if v.Stats != nil {
+		s.CPU = fmt.Sprintf("%.0f%%", v.Stats.CPUPercent)
+		s.Memory = fmt.Sprintf("%d MiB", v.Stats.MemBytes>>20)
+	}
+	return s
+}
+
+func (o *Orchestrator) visible(ctx context.Context, withStats bool) ([]session.View, error) {
+	vs, err := o.M.List(ctx, withStats)
+	if err != nil {
+		return nil, err
+	}
+	out := vs[:0]
+	for _, v := range vs {
+		if v.Project != session.AgentProject {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+func (o *Orchestrator) listProjects(ctx context.Context, _ Caller, args json.RawMessage) (string, error) {
+	ps, err := o.M.Projects(ctx)
+	if err != nil {
+		return "", err
+	}
+	type p struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}
+	out := []p{}
+	for _, x := range ps {
+		if x.Name != session.AgentProject {
+			out = append(out, p{x.Name, x.HostPath})
+		}
+	}
+	return asJSON(map[string]any{"projects": out})
+}
+
+func (o *Orchestrator) listSessions(ctx context.Context, _ Caller, _ json.RawMessage) (string, error) {
+	vs, err := o.visible(ctx, false)
+	if err != nil {
+		return "", err
+	}
+	out := make([]sessionOut, 0, len(vs))
+	for _, v := range vs {
+		out = append(out, viewOut(v))
+	}
+	return asJSON(map[string]any{"sessions": out})
+}
+
+func (o *Orchestrator) sessionStatus(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Session string `json:"session"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	x, err := o.M.Get(ctx, a.Session)
+	if err != nil {
+		return "", fmt.Errorf("no session %q", a.Session)
+	}
+	vs, err := o.M.List(ctx, true)
+	if err != nil {
+		return "", err
+	}
+	for _, v := range vs {
+		if v.ID == x.ID {
+			return asJSON(viewOut(v))
+		}
+	}
+	return "", fmt.Errorf("session %q is %s", a.Session, x.Status)
+}
+
+func lastLines(s string, n int) string {
+	s = strings.TrimRight(s, "\n ")
+	lines := strings.Split(s, "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (o *Orchestrator) summarize(ctx context.Context, _ Caller, _ json.RawMessage) (string, error) {
+	vs, err := o.visible(ctx, false)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, v := range vs {
+		fmt.Fprintf(&b, "## %s (%s, %s) — %s", v.Name, v.CLI, v.Project, v.Status)
+		if v.Attention != "" {
+			fmt.Fprintf(&b, ", %s", v.Attention)
+		}
+		b.WriteString("\n")
+		if v.Status == store.StatusRunning {
+			if scr, err := o.M.Screen(ctx, v.ID); err == nil {
+				b.WriteString(lastLines(scr, 12) + "\n")
+			}
+		}
+		b.WriteString("\n")
+	}
+	if b.Len() == 0 {
+		return "No sessions.", nil
+	}
+	return b.String(), nil
+}
+
+func (o *Orchestrator) hostInfo(ctx context.Context, _ Caller, _ json.RawMessage) (string, error) {
+	info := map[string]any{
+		"os": runtime.GOOS, "arch": runtime.GOARCH, "cpus": runtime.NumCPU(),
+		"brine_version": o.Version, "runtime": o.M.Backend().Name(), "max_active_sessions": o.M.MaxActive(),
+		"autonomy": o.Gate.Mode(ctx),
+	}
+	var fs syscall.Statfs_t
+	if syscall.Statfs(o.DataDir, &fs) == nil {
+		info["disk_free_gb"] = float64(fs.Bavail) * float64(fs.Bsize) / 1e9
+	}
+	if vs, err := o.M.List(ctx, false); err == nil {
+		n := 0
+		for _, v := range vs {
+			if v.Status == store.StatusRunning || v.Status == store.StatusPaused {
+				n++
+			}
+		}
+		info["active_sessions"] = n
+	}
+	return asJSON(info)
+}
+
+func (o *Orchestrator) createSession(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Project, CLI, Name string
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	if a.Project == session.AgentProject {
+		return "", errors.New("sessions cannot be created in the Brine agent's own project")
+	}
+	r := Request{Action: "create_session", Target: a.Project, Risk: RiskAct, Args: a,
+		Summary: fmt.Sprintf("Start a %s session in %s", a.CLI, a.Project)}
+	return o.gated(ctx, c, r, func() (string, error) {
+		x, _, err := o.M.Create(ctx, session.CreateRequest{Project: a.Project, CLI: a.CLI, Name: a.Name, CreatedBy: "orchestrator", WaitReady: true})
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Created session %s (%s) on branch %s. Use send_input to give it a task.", x.Name, x.CLI, x.Branch), nil
+	})
+}
+
+func (o *Orchestrator) readOutput(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Session string `json:"session"`
+		Lines   int    `json:"lines"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	x, err := o.M.Get(ctx, a.Session)
+	if err != nil {
+		return "", fmt.Errorf("no session %q", a.Session)
+	}
+	if a.Lines <= 0 {
+		a.Lines = 80
+	}
+	scr, err := o.M.Screen(ctx, x.ID)
+	if err != nil {
+		return "", err
+	}
+	return lastLines(scr, min(a.Lines, 200)), nil
+}
+
+func (o *Orchestrator) sendInput(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Session string   `json:"session"`
+		Text    string   `json:"text"`
+		Enter   *bool    `json:"enter"`
+		Keys    []string `json:"keys"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	x, err := o.target(ctx, c, a.Session)
+	if err != nil {
+		return "", err
+	}
+	if o.M.TakenOver(x.ID) {
+		return "", session.ErrTakenOver
+	}
+	keys := a.Keys
+	if a.Text != "" && (a.Enter == nil || *a.Enter) {
+		keys = append(keys, "Enter")
+	}
+	if a.Text == "" && len(keys) == 0 {
+		return "", errors.New("nothing to send")
+	}
+	preview := a.Text
+	if len(preview) > 300 {
+		preview = preview[:300] + "…"
+	}
+	r := Request{Action: "send_input", Target: x.Name, Risk: RiskAct, Args: a,
+		Summary: fmt.Sprintf("Type into %s: %q then %v", x.Name, preview, keys)}
+	return o.gated(ctx, c, r, func() (string, error) {
+		if err := o.M.SendInput(ctx, x.ID, a.Text, keys, true); err != nil {
+			return "", err
+		}
+		return "Sent. Use wait_for_session to wait for the CLI.", nil
+	})
+}
+
+// maxWait caps one wait_for_session call, in seconds.
+const maxWait = 120
+
+func (o *Orchestrator) waitFor(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Session string `json:"session"`
+		Timeout int    `json:"timeout_seconds"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	x, err := o.M.Get(ctx, a.Session)
+	if err != nil {
+		return "", fmt.Errorf("no session %q", a.Session)
+	}
+	if a.Timeout <= 0 {
+		a.Timeout = 50
+	}
+	// Kept short: MCP clients give up on a call long before 10 minutes, and
+	// a client-side timeout reads as an error. Waiting longer = calling again.
+	st, err := o.M.WaitAttention(ctx, x.ID, time.Duration(min(a.Timeout, maxWait))*time.Second)
+	if err != nil {
+		return "", err
+	}
+	if st == "" {
+		st = "unknown (the CLI has not reported yet)"
+	}
+	if st == "working" {
+		st = "working (still busy: call wait_for_session again to keep waiting)"
+	}
+	out := "state: " + st + "\n"
+	if scr, err := o.M.Screen(ctx, x.ID); err == nil {
+		out += "\n" + lastLines(scr, 30)
+	}
+	return out, nil
+}
+
+func (o *Orchestrator) stopSession(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Session string `json:"session"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	x, err := o.target(ctx, c, a.Session)
+	if err != nil {
+		return "", err
+	}
+	r := Request{Action: "stop_session", Target: x.Name, Risk: RiskChange, Args: a, Summary: "Stop session " + x.Name}
+	return o.gated(ctx, c, r, func() (string, error) {
+		if _, err := o.M.Do(ctx, x.ID, session.Stop); err != nil {
+			return "", err
+		}
+		return "Stopped " + x.Name + ".", nil
+	})
+}
+
+func (o *Orchestrator) trashSession(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Session string `json:"session"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	x, err := o.target(ctx, c, a.Session)
+	if err != nil {
+		return "", err
+	}
+	r := Request{Action: "trash_session", Target: x.Name, Risk: RiskChange, Args: a, Summary: "Move session " + x.Name + " to the trash"}
+	return o.gated(ctx, c, r, func() (string, error) {
+		if err := o.M.Delete(ctx, x.ID, session.DeleteTrash); err != nil {
+			return "", err
+		}
+		return "Moved " + x.Name + " to the trash.", nil
+	})
+}
+
+func (o *Orchestrator) publishBranch(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Session string `json:"session"`
+		To      string `json:"to"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	if o.Publisher == nil {
+		return "", errors.New("publishing is not available")
+	}
+	x, err := o.target(ctx, c, a.Session)
+	if err != nil {
+		return "", err
+	}
+	plan, err := o.Publisher.Plan(ctx, x, a.To)
+	if err != nil {
+		return "", err
+	}
+	risk := RiskChange
+	summary := fmt.Sprintf("Push %s to %s on %s", x.Branch, plan.To, plan.Repo)
+	if plan.ToDefault {
+		if v, _, _ := o.Gate.St.Setting(ctx, SettingDefaultPush+x.ProjectID); v != "1" {
+			risk = RiskAlways
+		}
+		summary += " (the default branch)"
+	}
+	r := Request{Action: "publish_branch", Target: x.Name, Risk: risk, Args: a, Summary: summary}
+	return o.gated(ctx, c, r, func() (string, error) {
+		res, err := o.Publisher.Push(ctx, x, plan)
+		if err != nil {
+			return "", err
+		}
+		return res, nil
+	})
+}
+
+func (o *Orchestrator) hostExec(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Command string `json:"command"`
+		Project string `json:"project"`
+		Timeout int    `json:"timeout_seconds"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(a.Command) == "" {
+		return "", errors.New("empty command")
+	}
+	dir, _ := os.UserHomeDir()
+	if a.Project != "" {
+		p, err := o.M.Store().Project(ctx, a.Project)
+		if err != nil {
+			return "", fmt.Errorf("no project %q", a.Project)
+		}
+		dir = p.HostPath
+	}
+	if a.Timeout <= 0 {
+		a.Timeout = 60
+	}
+	r := Request{Action: "host_exec", Target: dir, Risk: RiskAlways, Args: a,
+		Summary: fmt.Sprintf("Run on this computer, in %s:\n%s", dir, a.Command)}
+	return o.gated(ctx, c, r, func() (string, error) {
+		cctx, cancel := context.WithTimeout(ctx, time.Duration(min(a.Timeout, 600))*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(cctx, "/bin/sh", "-c", a.Command)
+		cmd.Dir = dir
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		err := cmd.Run()
+		text := out.String()
+		if len(text) > 32<<10 {
+			text = text[len(text)-32<<10:]
+		}
+		code := 0
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		} else if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("exit code %d\n%s", code, text), nil
+	})
+}

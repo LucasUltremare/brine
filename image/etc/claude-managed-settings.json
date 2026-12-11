@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "brine-launch event claude" }] }],
+    "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "brine-launch event claude" }] }],
+    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "brine-launch event claude" }] }],
+    "Notification": [
+      { "matcher": "permission_prompt", "hooks": [{ "type": "command", "command": "brine-launch event claude" }] }
+    ],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "brine-launch event claude" }] }]
+  }
+}

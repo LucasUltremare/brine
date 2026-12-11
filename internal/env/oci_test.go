@@ -1,0 +1,207 @@
+package env
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/LucasUltremare/brine/internal/execx"
+)
+
+func spec() Spec {
+	return Spec{
+		Name:   "brine-s-0123456789ab",
+		Image:  "brine-base:dev",
+		Labels: map[string]string{LabelSession: "s-0123456789ab"},
+		Mounts: []Mount{
+			{Source: "/data/sessions/s-0123456789ab/workspace", Target: Workdir},
+			{Source: "/data/sessions/s-0123456789ab/home", Target: HomeDir},
+		},
+		Env:    map[string]string{"TERM": "xterm-256color"},
+		Limits: DefaultLimits,
+		Cmd:    []string{"brine-launch", "init"},
+	}
+}
+
+// Podman 4.x refuses uid=/gid= on a tmpfs ("unknown mount option"), which broke
+// every sign-in container; it takes U instead.
+func TestHomeTmpfsOwner(t *testing.T) {
+	for _, podman := range []bool{false, true} {
+		s := spec()
+		s.HomeTmpfs = true
+		s.Mounts = nil
+		args, err := CreateArgs(s, podman, podman)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opt := ""
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "--tmpfs" && strings.HasPrefix(args[i+1], HomeDir+":") {
+				opt = args[i+1]
+			}
+		}
+		if opt == "" {
+			t.Fatalf("podman=%v: no home --tmpfs in %v", podman, args)
+		}
+		if !strings.Contains(opt, "mode=0700") {
+			t.Errorf("podman=%v: tmpfs %q", podman, opt)
+		}
+		if podman && (strings.Contains(opt, "uid=") || !strings.Contains(opt, ",U,")) {
+			t.Errorf("podman: tmpfs must use U, not uid=/gid=: %q", opt)
+		}
+		if !podman && !strings.Contains(opt, "uid=1000,gid=1000") {
+			t.Errorf("docker: tmpfs must set uid=1000,gid=1000: %q", opt)
+		}
+	}
+}
+
+func TestCreateArgsHardening(t *testing.T) {
+	for _, podman := range []bool{false, true} {
+		args, err := CreateArgs(spec(), podman, podman)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined := strings.Join(args, " ")
+		for _, want := range []string{
+			"--cap-drop ALL", "--security-opt no-new-privileges", "--user 1000:1000", "--init",
+			"--read-only", "--pids-limit 1024", "--memory 4096m", "--memory-swap 4096m",
+			"--label dev.saltbe.brine=1", "--label dev.saltbe.brine.session=s-0123456789ab",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("podman=%v: missing %q in %s", podman, want, joined)
+			}
+		}
+		for _, bad := range []string{"--privileged", "--cap-add", "--network host", "-v ", "--volume", "docker.sock"} {
+			if strings.Contains(joined, bad) {
+				t.Errorf("podman=%v: forbidden %q in %s", podman, bad, joined)
+			}
+		}
+		if podman != strings.Contains(joined, "--userns=keep-id:uid=1000,gid=1000") {
+			t.Errorf("podman=%v: keep-id mismatch in %s", podman, joined)
+		}
+		if podman != strings.Contains(joined, "relabel=private") {
+			t.Errorf("podman=%v: relabel mismatch", podman)
+		}
+		// image comes right before the command
+		i := slices.Index(args, "brine-base:dev")
+		if i < 0 || !slices.Equal(args[i+1:], []string{"brine-launch", "init"}) {
+			t.Errorf("image/cmd order wrong: %v", args)
+		}
+	}
+}
+
+func TestValidateRejects(t *testing.T) {
+	cases := map[string]func(*Spec){
+		"bad name":       func(s *Spec) { s.Name = "my-container" },
+		"socket mount":   func(s *Spec) { s.Mounts = append(s.Mounts, Mount{Source: "/var/run/docker.sock", Target: "/s"}) },
+		"root mount":     func(s *Spec) { s.Mounts = append(s.Mounts, Mount{Source: "/", Target: "/host"}) },
+		"relative mount": func(s *Spec) { s.Mounts = append(s.Mounts, Mount{Source: "data", Target: "/x"}) },
+		"comma in path":  func(s *Spec) { s.Mounts[0].Source = "/data/a,b" },
+		"token env":      func(s *Spec) { s.Env["CLAUDE_CODE_OAUTH_TOKEN"] = "x" },
+		"api key env":    func(s *Spec) { s.Env["OPENAI_API_KEY"] = "x" },
+		"path env":       func(s *Spec) { s.Env["PATH"] = "/tmp" },
+		"no limits":      func(s *Spec) { s.Limits = Limits{} },
+	}
+	for name, mut := range cases {
+		s := spec()
+		mut(&s)
+		if _, err := CreateArgs(s, false, false); err == nil {
+			t.Errorf("%s: expected rejection", name)
+		}
+	}
+}
+
+type fakeRunner struct {
+	calls [][]string
+	out   string
+}
+
+func (f *fakeRunner) Run(_ context.Context, bin string, args []string, _ execx.Opts) (execx.Result, error) {
+	f.calls = append(f.calls, append([]string{bin}, args...))
+	return execx.Result{Stdout: []byte(f.out)}, nil
+}
+
+func TestListOnlyOwnContainers(t *testing.T) {
+	f := &fakeRunner{out: "brine-s-0123456789ab\trunning\ts-0123456789ab\ti-1\nsomeone-else\trunning\t\nbrine-s-ffffffffffff\tExited\ts-ffffffffffff\n"}
+	o := NewOCI("docker", false, f, nil)
+	cs, err := o.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cs) != 2 || cs[1].State != "exited" || cs[0].SessionID != "s-0123456789ab" || cs[0].Instance != "i-1" {
+		t.Fatalf("unexpected list: %+v", cs)
+	}
+	if !slices.Contains(f.calls[0], "label=dev.saltbe.brine=1") {
+		t.Fatalf("list must filter by label: %v", f.calls[0])
+	}
+}
+
+func TestActionsRefuseForeignNames(t *testing.T) {
+	f := &fakeRunner{}
+	o := NewOCI("docker", false, f, nil)
+	ctx := context.Background()
+	for _, err := range []error{o.Remove(ctx, "postgres"), o.Stop(ctx, "brine-x"), o.Pause(ctx, "")} {
+		if err == nil {
+			t.Error("expected refusal")
+		}
+	}
+	if _, err := o.Exec(ctx, "postgres", []string{"true"}, ExecOpts{}); err == nil {
+		t.Error("exec must refuse foreign names")
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("runtime must not be called for foreign names: %v", f.calls)
+	}
+}
+
+func TestAttachCommand(t *testing.T) {
+	o := NewOCI("/usr/bin/podman", true, &fakeRunner{}, nil)
+	bin, args, _, err := o.AttachCommand("brine-s-0123456789ab")
+	if err != nil || bin != "/usr/bin/podman" {
+		t.Fatal(err)
+	}
+	j := strings.Join(args, " ")
+	for _, want := range []string{"exec -it", "--detach-keys=", "--user 1000:1000", "attach-session -t main"} {
+		if !strings.Contains(j, want) {
+			t.Errorf("missing %q in %s", want, j)
+		}
+	}
+	if _, _, _, err := o.AttachCommand("postgres"); err == nil {
+		t.Fatal("foreign name accepted")
+	}
+	// Docker cannot disable detaching: an empty value would mean Ctrl+P,Ctrl+Q.
+	d := NewOCI("/usr/bin/docker", false, &fakeRunner{}, nil)
+	_, args, _, _ = d.AttachCommand("brine-s-0123456789ab")
+	if !slices.Contains(args, "--detach-keys="+DockerDetachKeys) {
+		t.Errorf("docker attach keeps the default detach keys: %v", args)
+	}
+	if slices.Contains(args, "--detach-keys=") {
+		t.Error("empty detach keys on docker")
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	cases := map[string]uint64{"581MB": 581e6, "1.5GiB": 1.5 * (1 << 30), "12.3kB": 12300, "0B": 0, "junk": 0, "2GiB ": 2 << 30}
+	for in, want := range cases {
+		if got := ParseSize(in); got != want {
+			t.Errorf("ParseSize(%q) = %d, want %d", in, got, want)
+		}
+	}
+}
+
+func TestHostLoopbackOnlyForRootlessPodman(t *testing.T) {
+	s := spec()
+	s.HostLoopback = true
+	const want = "--network slirp4netns:allow_host_loopback=true"
+	if a, _ := CreateArgs(s, true, true); !strings.Contains(strings.Join(a, " "), want) {
+		t.Fatalf("rootless podman: missing %q in %v", want, a)
+	}
+	for _, c := range []struct{ podman, rootless bool }{{false, false}, {true, false}} {
+		if a, _ := CreateArgs(s, c.podman, c.rootless); strings.Contains(strings.Join(a, " "), "--network") {
+			t.Fatalf("%+v: unexpected network option in %v", c, a)
+		}
+	}
+	if a, _ := CreateArgs(spec(), true, true); strings.Contains(strings.Join(a, " "), "--network") {
+		t.Fatalf("plain session got a network option: %v", a)
+	}
+}

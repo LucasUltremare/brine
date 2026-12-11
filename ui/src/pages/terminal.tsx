@@ -1,0 +1,698 @@
+import { cn } from "../brand";
+import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { Terminal } from "@xterm/xterm";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, wsURL } from "../lib/api";
+import { backoff } from "../lib/backoff";
+import { useFeed } from "../lib/feed";
+import { withCtrl } from "../lib/keys";
+import { useReadOnly } from "../lib/me";
+import { setMuted } from "../lib/notify";
+import { usePrefs } from "../lib/prefs";
+import { navigate } from "../lib/router";
+import {
+  AGENT_PROJECT,
+  attentionFirst,
+  CLI_LABEL,
+  formatMem,
+  phaseOf,
+  sortSessions,
+  type Session,
+  type SessionMap,
+} from "../lib/sessions";
+import { AskBar } from "../components/ask-bar";
+import { Watermark } from "../lib/watermark";
+import { BrineCube, CliCube } from "../components/cli-cube";
+import { Icon, type IconName } from "../components/icons";
+import { KeyBar } from "../components/key-bar";
+import { Sheet } from "../components/sheet";
+import { terminalTheme } from "../components/term-theme";
+import { Meter, StatusChip } from "../components/status";
+import { MenuButton, type MenuItem } from "../components/menu";
+import { AskBrineButton } from "../components/shell";
+import { dock, useDock } from "../lib/brine-dock";
+
+/** The terminal palette follows the theme's terminal background. */
+type Conn = "connecting" | "live" | "reconnecting" | "ended";
+interface TermState {
+  cols: number;
+  rows: number;
+  conn: Conn;
+}
+
+/** Tracks the visual viewport so the terminal sits above the phone keyboard (iOS ignores interactive-widget). */
+function useViewportHeight(): number | null {
+  const [h, setH] = useState<number | null>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const on = () => {
+      setH(vv.height);
+      window.scrollTo(0, 0);
+    };
+    on();
+    vv.addEventListener("resize", on);
+    return () => vv.removeEventListener("resize", on);
+  }, []);
+  return h;
+}
+
+const touch = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+
+/** Sessions in rail order: running first, then the rest; newest first inside each. */
+type Step = 1 | -1 | "waiting";
+
+/** Commits on a running session's branch, refreshed when it finishes a turn. */
+function useAhead(s: Session | undefined): number {
+  const [n, setN] = useState(0);
+  const key = s?.status === "running" ? `${s.id}|${s.attention_at ?? ""}` : "";
+  useEffect(() => {
+    if (!key) {
+      setN(0);
+      return;
+    }
+    let live = true;
+    api
+      .changes(key.split("|")[0]!)
+      .then((c) => live && setN(c.commits))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return n;
+}
+
+function railOrder(sessions: SessionMap): Session[] {
+  const all = attentionFirst(sortSessions(sessions));
+  return [...all.filter((s) => s.status === "running"), ...all.filter((s) => s.status !== "running")];
+}
+
+export function TerminalPage({ name, onError }: { name: string; onError: (m: string) => void }) {
+  const { sessions, loaded } = useFeed();
+  const session = [...sessions.values()].find((s) => s.name === name);
+  const height = useViewportHeight();
+  const [sheet, setSheet] = useState(false);
+  const [term, setTerm] = useState<TermState>({ cols: 0, rows: 0, conn: "connecting" });
+  const order = railOrder(sessions);
+  const others = order.filter((s) => s.name !== name);
+  const waitingOther = others.find((s) => phaseOf(s) === "waiting");
+
+  useEffect(() => {
+    if (loaded && !session) navigate("/", true);
+  }, [loaded, session]);
+
+  const step = useCallback(
+    (dir: Step) => {
+      const list = railOrder(sessions);
+      const i = list.findIndex((s) => s.name === name);
+      const next =
+        dir === "waiting"
+          ? [...list.slice(i + 1), ...list.slice(0, Math.max(i, 0))].find((s) => phaseOf(s) === "waiting")
+          : list[(i + dir + list.length) % list.length];
+      if (next && next.name !== name) navigate(`/s/${encodeURIComponent(next.name)}`, true);
+    },
+    [sessions, name],
+  );
+
+  const ahead = useAhead(session);
+  const act = (a: "pause" | "stop") => {
+    if (session) api.action(session.id, a).catch((e: Error) => onError(e.message));
+  };
+  const [publishing, setPublishing] = useState(false);
+  const publish = () => {
+    if (!session || publishing) return;
+    setPublishing(true);
+    api
+      .publish(session.id)
+      .then((r) => onError(r.result.split("\n")[0] ?? "Published."))
+      .catch((e: Error) => onError(e.message))
+      .finally(() => setPublishing(false));
+  };
+  const agentSession = session?.project === AGENT_PROJECT;
+  const readOnly = useReadOnly();
+  const prefs = usePrefs();
+  const mutedHere = session ? prefs.mutes.includes(session.id) : false;
+  const menu: (MenuItem | "sep")[] = [];
+  if (session) {
+    menu.push({
+      label: mutedHere ? "Unmute on this device" : "Mute on this device",
+      icon: mutedHere ? "bell" : "bell-off",
+      onSelect: () => void setMuted(prefs, session.id, !mutedHere).catch((e: Error) => onError(e.message)),
+    });
+    if (!agentSession && !readOnly)
+      menu.push(
+        "sep",
+        {
+          label: session.taken_over ? "Hand back to the agent" : "Take over",
+          icon: "hand",
+          hint: session.taken_over ? "agents may type again" : "agents can only read",
+          onSelect: () => void api.takeOver(session.id, !session.taken_over).catch((e: Error) => onError(e.message)),
+        },
+        {
+          label: publishing ? "Publishing…" : "Publish branch",
+          icon: "upload",
+          hint: ahead ? `push ${ahead} commit${ahead === 1 ? "" : "s"} to GitHub` : "push to GitHub",
+          onSelect: publish,
+        },
+        {
+          label: "Copy branch name",
+          icon: "copy",
+          onSelect: () => void navigator.clipboard?.writeText(session.branch),
+        },
+      );
+  }
+
+  return (
+    <div className="tank flex gap-2.5 lg:p-2.5" style={{ height: height ? `${height}px` : "100dvh" }}>
+      <Rail />
+      <section className="flex min-w-0 flex-1 flex-col overflow-hidden lg:rounded-[var(--r-xl)] lg:border lg:border-[var(--line)] lg:bg-[var(--panel)]">
+        <header className="pt-safe flex min-h-[52px] shrink-0 items-center gap-2 border-b border-[var(--line)] px-2 lg:px-3">
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="icon-btn"
+            aria-label="Back to sessions"
+            style={{ width: 36, height: 36 }}
+          >
+            <Icon name="chev-l" size={18} />
+          </button>
+          {session ? <CliCube cli={session.cli} status={session.status} size={24} /> : null}
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="flex items-center gap-2">
+              <h1 className="trunc text-[15px] font-semibold text-[var(--t1)]">{name}</h1>
+              {session ? <StatusChip session={session} sm /> : null}
+              {readOnly ? (
+                <span className="tag view" title="This device can watch, not type">
+                  view only
+                </span>
+              ) : null}
+              {session?.taken_over ? (
+                <span className="tag" title="Orchestrators can only read this session until you hand it back">
+                  yours
+                </span>
+              ) : null}
+            </div>
+            <p className="trunc font-mono text-[10.5px] text-[var(--t3)]">
+              {session ? `${CLI_LABEL[session.cli]} · ${session.project} · ${session.branch}` : "…"}
+              {ahead ? (
+                <span
+                  className="ml-1.5 text-[var(--t2)]"
+                  title={`${ahead} commits on this branch, not on where it started`}
+                >
+                  ↑{ahead}
+                </span>
+              ) : null}
+            </p>
+          </div>
+          {session?.status === "running" && session.stats ? (
+            <div className="meters mr-2 hidden md:flex">
+              <Meter
+                name="cpu"
+                value={session.stats.CPUPercent / 2}
+                label={`${session.stats.CPUPercent.toFixed(0)}%`}
+              />
+              <Meter
+                name="mem"
+                value={session.stats.MemLimit ? (100 * session.stats.MemBytes) / session.stats.MemLimit : 0}
+                label={formatMem(session.stats.MemBytes)}
+              />
+            </div>
+          ) : null}
+          {session?.status === "running" && !readOnly ? (
+            <>
+              <button
+                type="button"
+                className="icon-btn hidden sm:inline-flex"
+                aria-label="Pause"
+                title="Pause (freezes the container)"
+                onClick={() => act("pause")}
+              >
+                <Icon name="pause" size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn hidden sm:inline-flex"
+                aria-label="Stop"
+                title="Stop"
+                onClick={() => act("stop")}
+              >
+                <Icon name="stop" size={14} />
+              </button>
+            </>
+          ) : null}
+          <span className="lg:hidden">
+            <AskBrineButton compact />
+          </span>
+          {session ? <MenuButton label="Session actions" items={menu} /> : null}
+        </header>
+        {session?.status === "running" ? (
+          <TerminalView key={session.id} session={session} onState={setTerm} onStep={step} />
+        ) : session ? (
+          <NotRunning session={session} onError={onError} />
+        ) : (
+          <div className="flex-1" />
+        )}
+        {session?.status === "running" ? (
+          <footer className="hidden h-7 shrink-0 items-center gap-4 border-t border-[var(--line)] px-3 font-mono text-[10.5px] text-[var(--t4)] lg:flex">
+            <span className="inline-flex items-center gap-1.5">
+              {term.conn === "live" ? (
+                <i className="live-dot" />
+              ) : (
+                <i className="size-1.5 rounded-full bg-[var(--wait)]" />
+              )}
+              {term.conn === "live" ? "connected" : term.conn}
+            </span>
+            {term.cols ? (
+              <span>
+                {term.cols} × {term.rows}
+              </span>
+            ) : null}
+            <span className="flex-1" />
+            <span>
+              <span className="kbd">⌥↑</span> <span className="kbd">⌥↓</span> switch session
+            </span>
+            <span>
+              <span className="kbd">⌥W</span> next waiting
+            </span>
+          </footer>
+        ) : null}
+        {others.length ? (
+          <button
+            type="button"
+            onClick={() => setSheet(true)}
+            className="flex h-10 shrink-0 items-center gap-2 border-t border-[var(--line)] bg-[var(--panel)] px-4 text-[12px] text-[var(--t2)] xl:hidden"
+          >
+            <Icon name="chev-d" size={14} className="rotate-180" />
+            {waitingOther ? (
+              <span className="c-wait trunc">
+                {waitingOther.name} is waiting
+                {others.filter((s) => phaseOf(s) === "waiting").length > 1
+                  ? ` · +${others.filter((s) => phaseOf(s) === "waiting").length - 1}`
+                  : ""}
+              </span>
+            ) : (
+              <>
+                {others.length} other session{others.length > 1 ? "s" : ""}
+              </>
+            )}
+            <span className="flex-1" />
+            {others.slice(0, 4).map((s) => (
+              <CliCube key={s.id} cli={s.cli} status={s.status} size={16} />
+            ))}
+          </button>
+        ) : null}
+      </section>
+      <aside className="side hidden w-[280px] shrink-0 xl:flex" aria-label="Other sessions">
+        <SessionList current={name} sessions={order} onError={onError} />
+      </aside>
+      {sheet ? (
+        <Sheet title="Sessions" onClose={() => setSheet(false)}>
+          <div className="-mx-2 max-h-[60vh] overflow-auto pb-2">
+            <SessionList current={name} sessions={order} onPick={() => setSheet(false)} bare onError={onError} />
+          </div>
+        </Sheet>
+      ) : null}
+    </div>
+  );
+}
+
+/** The collapsed sidebar next to a terminal. */
+function Rail() {
+  const { sessions } = useFeed();
+  const docked = useDock().open;
+  const live = [...sessions.values()].filter((s) => s.status === "running").length;
+  const b = (icon: IconName, label: string, path: string, badge?: number) => (
+    <button type="button" className="rail-btn" title={label} aria-label={label} onClick={() => navigate(path)}>
+      <Icon name={icon} size={18} />
+      {badge ? <span className="badge">{badge}</span> : null}
+    </button>
+  );
+  return (
+    <aside className="side hidden w-14 shrink-0 items-center gap-1 px-2 lg:flex" aria-label="Sidebar (collapsed)">
+      <button
+        type="button"
+        className="mb-2 flex h-9 items-center"
+        aria-label="All sessions"
+        onClick={() => navigate("/")}
+      >
+        <BrineCube size={26} />
+      </button>
+      {b("layers", "All sessions", "/")}
+      {b("spark", `Live sessions · ${live}`, "/live", live)}
+      {b("broom", "Clean up", "/settings/storage")}
+      <button
+        type="button"
+        className="rail-btn"
+        title="Ask Brine"
+        aria-label="Ask Brine"
+        aria-current={docked ? "page" : undefined}
+        onClick={dock.toggle}
+      >
+        <Icon name="chat" size={18} />
+      </button>
+      <div className="flex-1" />
+      {b("trash", "Trash", "/trash")}
+      {b("gear", "Settings", "/settings")}
+    </aside>
+  );
+}
+
+function SessionList({
+  current,
+  sessions,
+  onPick,
+  bare,
+  onError,
+}: {
+  current: string;
+  sessions: Session[];
+  onPick?: () => void;
+  bare?: boolean;
+  onError: (m: string) => void;
+}) {
+  const live = sessions.filter((s) => s.status === "running");
+  const idle = sessions.filter((s) => s.status !== "running");
+  const row = (s: Session) => (
+    <li key={s.id}>
+      <button
+        type="button"
+        aria-current={s.name === current ? "page" : undefined}
+        onClick={() => {
+          onPick?.();
+          if (s.name !== current) navigate(`/s/${encodeURIComponent(s.name)}`, true);
+        }}
+        className={cn(
+          "flex w-full items-center gap-2.5 rounded-[var(--r-md)] px-2.5 py-2 text-left transition-colors hover:bg-[rgb(255_255_255/0.05)]",
+          s.name === current && "bg-[rgb(255_255_255/0.08)] shadow-[var(--edge)]",
+        )}
+      >
+        <CliCube cli={s.cli} status={s.status} size={22} />
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="trunc block text-[13px] font-medium text-[var(--t1)]">
+            {s.name}
+            {s.name === current ? (
+              <span className="ml-1.5 text-[11px] font-normal text-[var(--t4)]">· here</span>
+            ) : null}
+          </span>
+          <span className="trunc block text-[11px] text-[var(--t3)]">
+            {CLI_LABEL[s.cli]} · {s.project}
+          </span>
+        </span>
+        <StatusChip session={s} sm />
+      </button>
+      {phaseOf(s) === "waiting" ? <AskBar session={s} onError={onError} className="mx-2 mt-1 mb-1.5" /> : null}
+    </li>
+  );
+  return (
+    <div className={cn("flex min-h-0 flex-1 flex-col", !bare && "-mx-1")}>
+      {!bare ? (
+        <div className="flex h-8 items-center gap-2 px-2.5">
+          <span className="label">Sessions</span>
+          <span className="mono text-[11px] text-[var(--green)]">{live.length} live</span>
+        </div>
+      ) : null}
+      {live.length ? (
+        <>
+          <p className="label px-2.5 pt-2 pb-1">Live</p>
+          <ul className="space-y-0.5">{live.map(row)}</ul>
+        </>
+      ) : null}
+      {idle.length ? (
+        <>
+          <p className="label px-2.5 pt-3 pb-1">Idle</p>
+          <ul className="space-y-0.5">{idle.map(row)}</ul>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function NotRunning({ session, onError }: { session: Session; onError: (m: string) => void }) {
+  const action = session.status === "paused" ? "resume" : session.status === "creating" ? null : "start";
+  const readOnly = useReadOnly();
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-4 bg-[var(--term-bg)] p-6 text-center">
+      <CliCube cli={session.cli} status={session.status} size={64} />
+      <p className="text-[13px] text-[var(--t2)]">
+        {session.status === "creating"
+          ? "Starting…"
+          : session.status === "paused"
+            ? "This session is paused: its processes are frozen."
+            : `This session is ${session.status}.`}
+      </p>
+      {session.error ? <p className="sub c-red max-w-md font-mono">{session.error}</p> : null}
+      {action && !readOnly ? (
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => void api.action(session.id, action).catch((e: Error) => onError(e.message))}
+        >
+          <Icon name="play" size={14} /> {action === "resume" ? "Resume" : "Start"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function TerminalView({
+  session,
+  onState,
+  onStep,
+}: {
+  session: Session;
+  onState: (s: TermState) => void;
+  onStep: (dir: Step) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const { termFontSize } = usePrefs();
+  const readOnly = useReadOnly();
+  const [conn, setConn] = useState<Conn>("connecting");
+  const [ctrl, setCtrl] = useState(false);
+  const ctrlRef = useRef(false);
+  const stepRef = useRef(onStep);
+  const stateRef = useRef(onState);
+  useEffect(() => {
+    stepRef.current = onStep;
+    stateRef.current = onState;
+  });
+  const io = useRef<{ send: (d: string) => void; focus: () => void }>({ send: () => {}, focus: () => {} });
+
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const term = new Terminal({
+      allowProposedApi: true,
+      fontFamily: '"JetBrains Mono Variable", ui-monospace, Menlo, monospace',
+      fontSize: window.innerWidth < 500 ? Math.min(termFontSize, 12) : termFontSize,
+      lineHeight: 1.15,
+      scrollback: 10_000,
+      macOptionIsMeta: true,
+      theme: terminalTheme(),
+      // A view-only device watches; Brine drops its input anyway.
+      disableStdin: readOnly,
+      cursorBlink: !readOnly,
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.loadAddon(new Unicode11Addon());
+    term.loadAddon(new WebLinksAddon());
+    term.unicode.activeVersion = "11";
+    term.open(el);
+    // Alt+Up / Alt+Down switch sessions instead of reaching the CLI.
+    term.attachCustomKeyEventHandler((e) => {
+      if (
+        e.type === "keydown" &&
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.key === "ArrowUp" || e.key === "ArrowDown")
+      ) {
+        stepRef.current(e.key === "ArrowUp" ? -1 : 1);
+        return false;
+      }
+      // Alt+W: the next session waiting for you.
+      if (e.type === "keydown" && e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyW") {
+        stepRef.current("waiting");
+        return false;
+      }
+      return true;
+    });
+    const refit = () => {
+      try {
+        fit.fit();
+      } catch {
+        /* hidden */
+      }
+    };
+    refit();
+
+    let state: TermState = { cols: term.cols, rows: term.rows, conn: "connecting" };
+    const report = (patch: Partial<TermState>) => {
+      state = { ...state, ...patch };
+      if (patch.conn) setConn(patch.conn);
+      stateRef.current(state);
+    };
+    report({});
+
+    const enc = new TextEncoder();
+    let ws: WebSocket | null = null;
+    let attempt = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+    let ended = false;
+
+    const sendCtl = (o: object) => {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o));
+    };
+    const sendData = (d: string | Uint8Array) => {
+      if (ws?.readyState === WebSocket.OPEN)
+        ws.send(typeof d === "string" ? enc.encode(d) : (d as Uint8Array<ArrayBuffer>));
+    };
+    const wm = new Watermark(
+      () => sendCtl({ t: "pause" }),
+      () => sendCtl({ t: "resume" }),
+    );
+
+    const connect = () => {
+      if (disposed) return;
+      const url = wsURL(`/api/v1/sessions/${encodeURIComponent(session.id)}/term?cols=${term.cols}&rows=${term.rows}`);
+      const sock = new WebSocket(url);
+      sock.binaryType = "arraybuffer";
+      ws = sock;
+      // Keep the old screen up while reconnecting; the new attach replays
+      // history, so clear only once it starts arriving.
+      let fresh = true;
+      sock.onmessage = (ev: MessageEvent<ArrayBuffer | string>) => {
+        if (fresh) {
+          fresh = false;
+          wm.reset();
+          term.reset();
+        }
+        if (typeof ev.data === "string") {
+          const m = JSON.parse(ev.data) as { t: string };
+          if (m.t === "ready") {
+            attempt = 0;
+            report({ conn: "live" });
+          } else if (m.t === "exit") {
+            ended = true;
+          }
+          return;
+        }
+        const b = new Uint8Array(ev.data);
+        wm.writing(b.length);
+        term.write(b, () => wm.written(b.length));
+      };
+      sock.onclose = (ev) => {
+        if (disposed || ws !== sock) return;
+        if (ended || ev.code === 1000) {
+          ended = true;
+          report({ conn: "ended" });
+          return;
+        }
+        report({ conn: "reconnecting" });
+        retry = setTimeout(connect, backoff(attempt++));
+      };
+    };
+
+    term.onData((d) => {
+      if (ctrlRef.current && d.length === 1) {
+        d = withCtrl(d);
+        ctrlRef.current = false;
+        setCtrl(false);
+      }
+      sendData(d);
+    });
+    term.onBinary((d) => sendData(Uint8Array.from(d, (c) => c.charCodeAt(0) & 255)));
+    term.onResize(({ cols, rows }) => {
+      report({ cols, rows });
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => sendCtl({ t: "resize", cols, rows }), 100);
+    });
+
+    const ro = new ResizeObserver(refit);
+    ro.observe(el);
+    const onVisible = () => {
+      if (document.visibilityState !== "visible" || ended) return;
+      if (!ws || ws.readyState > WebSocket.OPEN) {
+        clearTimeout(retry);
+        attempt = 0;
+        report({ conn: "reconnecting" });
+        connect();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    io.current = {
+      send: (d) => {
+        sendData(d);
+        term.focus();
+      },
+      focus: () => term.focus(),
+    };
+
+    connect();
+    term.focus();
+    return () => {
+      disposed = true;
+      clearTimeout(retry);
+      clearTimeout(resizeTimer);
+      ro.disconnect();
+      document.removeEventListener("visibilitychange", onVisible);
+      ws?.close(1000);
+      term.dispose();
+    };
+  }, [session.id, termFontSize, readOnly]);
+
+  const paste = () => {
+    navigator.clipboard
+      .readText()
+      .then((t) => io.current.send(t))
+      .catch(() => io.current.focus());
+  };
+
+  return (
+    <>
+      <div className="relative min-h-0 flex-1 bg-[var(--term-bg)]">
+        <div ref={host} className="xterm-host absolute inset-0" />
+        {conn !== "live" ? (
+          <div
+            className={cn(
+              "pointer-events-none absolute inset-x-0 top-2 flex justify-center",
+              conn === "ended" && "pointer-events-auto",
+            )}
+            role="status"
+          >
+            <span className="pop px-3 py-1 text-[12px] text-[var(--t2)]">
+              {conn === "connecting" ? "Attaching…" : conn === "reconnecting" ? "Reconnecting…" : "Terminal closed"}
+            </span>
+          </div>
+        ) : null}
+      </div>
+      <div className={cn("pb-safe bg-[var(--panel)]", !touch && "md:hidden", readOnly && "hidden")}>
+        <KeyBar
+          ctrl={ctrl}
+          onCtrl={() => {
+            ctrlRef.current = !ctrlRef.current;
+            setCtrl(ctrlRef.current);
+            io.current.focus();
+          }}
+          onKey={(b) => io.current.send(b)}
+          onPaste={paste}
+        />
+      </div>
+    </>
+  );
+}
+
+/** The shell of Brine's machine, for the Brine page's Shell tab. */
+export function MachineShell({ session, onError }: { session: Session; onError: (m: string) => void }) {
+  const [, setTerm] = useState<TermState>({ cols: 0, rows: 0, conn: "connecting" });
+  return session.status === "running" ? (
+    <TerminalView key={session.id} session={session} onState={setTerm} onStep={() => {}} />
+  ) : (
+    <NotRunning session={session} onError={onError} />
+  );
+}

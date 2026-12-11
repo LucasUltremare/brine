@@ -1,0 +1,36 @@
+// Package paths resolves where Brine keeps its data.
+package paths
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+// DataDir is BRINE_DATA_DIR if set, otherwise the OS convention:
+// ~/Library/Application Support/Brine on macOS, $XDG_DATA_HOME/brine
+// (default ~/.local/share/brine) elsewhere.
+func DataDir() string {
+	if d := os.Getenv("BRINE_DATA_DIR"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Application Support", "Brine")
+	}
+	if x := os.Getenv("XDG_DATA_HOME"); x != "" {
+		return filepath.Join(x, "brine")
+	}
+	return filepath.Join(home, ".local", "share", "brine")
+}
+
+// Socket is the daemon's control socket (owner-only).
+func Socket(dataDir string) string { return filepath.Join(dataDir, "brined.sock") }
+
+// DB is the state database.
+func DB(dataDir string) string { return filepath.Join(dataDir, "brine.db") }
+
+// SessionDir holds one session's clone and home.
+func SessionDir(dataDir, sessionID string) string {
+	return filepath.Join(dataDir, "sessions", sessionID)
+}

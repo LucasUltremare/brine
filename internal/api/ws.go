@@ -1,0 +1,196 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/LucasUltremare/brine/internal/events"
+	"github.com/LucasUltremare/brine/internal/session"
+	"github.com/LucasUltremare/brine/internal/term"
+)
+
+// Attach limits: a handful of viewers per session, and a global cap.
+const (
+	maxViewersPerSession = 6
+	maxViewersTotal      = 48
+	historyLines         = 2000
+)
+
+type viewers struct {
+	mu    sync.Mutex
+	per   map[string]int
+	total int
+}
+
+func (v *viewers) acquire(id string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.per == nil {
+		v.per = map[string]int{}
+	}
+	if v.total >= maxViewersTotal || v.per[id] >= maxViewersPerSession {
+		return false
+	}
+	v.per[id]++
+	v.total++
+	return true
+}
+
+func (v *viewers) release(id string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.per[id]--
+	v.total--
+	if v.per[id] <= 0 {
+		delete(v.per, id)
+	}
+}
+
+func intParam(r *http.Request, k string, d int) int {
+	if n, err := strconv.Atoi(r.URL.Query().Get(k)); err == nil {
+		return n
+	}
+	return d
+}
+
+// terminal attaches the caller to a session's tmux over WebSocket.
+func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	x, bin, args, env, err := s.M.AttachCommand(ctx, r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !s.viewers.acquire(x.ID) {
+		writeErr(w, errors.Join(session.ErrLimit, errors.New("too many open terminals")))
+		return
+	}
+	defer s.viewers.release(x.ID)
+
+	cols, rows := term.ClampSize(intParam(r, "cols", 80), intParam(r, "rows", 24))
+	var preamble []byte
+	if hist, err := s.M.History(ctx, x, historyLines); err == nil {
+		preamble = term.HistoryPreamble(hist, rows)
+	}
+	p, err := term.Start(bin, args, env, cols, rows)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	// Origin must match Host (the library's default check).
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		p.Close()
+		return
+	}
+	s.log("terminal attached", "session", x.Name)
+	bctx, cancel := LongLived(r)
+	defer cancel()
+	in := &inputWatch{Terminal: p, onEnter: func() { s.M.MarkInput(context.WithoutCancel(ctx), x) },
+		readOnly: IdentityFrom(ctx).ReadOnly}
+	_ = term.Bridge(bctx, conn, in, preamble)
+	s.log("terminal detached", "session", x.Name)
+}
+
+// inputWatch reports submitted input (Enter) so a session that was done or
+// waiting shows as working again.
+type inputWatch struct {
+	term.Terminal
+	onEnter  func()
+	last     time.Time
+	readOnly bool // a view-only device: keys and resizes are dropped
+}
+
+func (w *inputWatch) Resize(cols, rows int) error {
+	if w.readOnly {
+		return nil
+	}
+	return w.Terminal.Resize(cols, rows)
+}
+
+func (w *inputWatch) Write(b []byte) (int, error) {
+	if w.readOnly {
+		return len(b), nil
+	}
+	if bytes.IndexByte(b, '\r') >= 0 && time.Since(w.last) > time.Second {
+		w.last = time.Now()
+		go w.onEnter()
+	}
+	return w.Terminal.Write(b)
+}
+
+// eventsWS streams the event feed. ?since=N resumes; a "resync" event tells
+// the client to refetch the snapshot.
+func (s *Server) eventsWS(w http.ResponseWriter, r *http.Request) {
+	if s.Hub == nil {
+		writeErr(w, errors.New("events unavailable"))
+		return
+	}
+	since, _ := strconv.ParseUint(r.URL.Query().Get("since"), 10, 64)
+	backlog, ok, ch, cancel := s.Hub.Subscribe(since)
+	defer cancel()
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	lctx, cancel := LongLived(r)
+	defer cancel()
+	ctx := conn.CloseRead(lctx)
+
+	send := func(e events.Event) error {
+		b, _ := json.Marshal(e)
+		wctx, c := context.WithTimeout(ctx, 10*time.Second)
+		defer c()
+		return conn.Write(wctx, websocket.MessageText, b)
+	}
+	if !ok {
+		if send(events.Event{Seq: s.Hub.Seq(), Type: "resync", Time: time.Now().UTC()}) != nil {
+			return
+		}
+	} else {
+		hello := events.Event{Seq: s.Hub.Seq(), Type: "hello", Time: time.Now().UTC()}
+		if len(backlog) > 0 {
+			hello.Seq = since
+		}
+		if send(hello) != nil {
+			return
+		}
+	}
+	for _, e := range backlog {
+		if send(e) != nil {
+			return
+		}
+	}
+	tk := time.NewTicker(25 * time.Second)
+	defer tk.Stop()
+	for {
+		select {
+		case e, open := <-ch:
+			if !open {
+				conn.Close(websocket.StatusTryAgainLater, "lagging, resync")
+				return
+			}
+			if send(e) != nil {
+				return
+			}
+		case <-tk.C:
+			pctx, c := context.WithTimeout(ctx, 10*time.Second)
+			err := conn.Ping(pctx)
+			c()
+			if err != nil {
+				return
+			}
+		case <-ctx.Done():
+			return
+		}
+	}
+}

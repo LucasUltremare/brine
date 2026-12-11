@@ -1,0 +1,842 @@
+// brine is both the daemon (`brine up`) and its command-line client.
+package main
+
+import (
+	"bytes"
+	"context"
+	cryptorand "crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/LucasUltremare/brine/internal/accounts"
+	"github.com/LucasUltremare/brine/internal/api"
+	"github.com/LucasUltremare/brine/internal/chat"
+	"github.com/LucasUltremare/brine/internal/env"
+	"github.com/LucasUltremare/brine/internal/events"
+	"github.com/LucasUltremare/brine/internal/gitx"
+	"github.com/LucasUltremare/brine/internal/netx"
+	"github.com/LucasUltremare/brine/internal/notify"
+	"github.com/LucasUltremare/brine/internal/orch"
+	"github.com/LucasUltremare/brine/internal/paths"
+	"github.com/LucasUltremare/brine/internal/saltbe"
+	"github.com/LucasUltremare/brine/internal/session"
+	"github.com/LucasUltremare/brine/internal/store"
+	"github.com/LucasUltremare/brine/internal/update"
+	"github.com/LucasUltremare/brine/internal/vault"
+	"github.com/LucasUltremare/brine/internal/web"
+)
+
+var version = "0.1.0-dev"
+
+// commit is the source commit, stamped by scripts/install.sh.
+var commit = ""
+
+// defaultImage is the session image. Release builds set it (-ldflags -X) to
+// the image published with that release; a source build uses its own.
+var defaultImage = "brine-base:dev"
+
+// errRestart: up() stopped to start again on a new binary (an update).
+var errRestart = errors.New("restart")
+
+const usage = `brine — your AI dev server
+
+  brine                      start Brine if needed and open it in the browser
+
+Daemon:
+  brine up [--runtime podman|docker] [--image REF] [--max N] [--listen 127.0.0.1:7433]
+           [--mcp-listen 127.0.0.1:7434 | off]
+  brine start                start the daemon in the background if it is not running
+  brine doctor               check this computer (runtime, image, git, data folder, accounts)
+  brine update [--check]     get the new version from GitHub, rebuild and restart (sessions keep running)
+  brine status
+  brine ui [--open]          print (or open) the sign-in link for this computer
+
+Devices and network:
+  brine pair [--base URL] [--view]
+                             show a QR and a one-time code to add a phone or laptop
+                             (--view: it can watch and get notifications, not type)
+  brine devices [ls | revoke ID]
+  brine net [status | lan on|off | tailscale on|off|logout]
+  brine net cloudflare on|off|test [--hostname H] [--token-stdin]
+
+Accounts (Claude, Codex, Gemini, Antigravity, GitHub):
+  brine accounts             list them
+  brine accounts connect claude|codex|github   run the official sign-in here
+  brine accounts token claude | key claude|codex|gemini|antigravity   paste a token or API key (hidden)
+  brine accounts disconnect NAME
+
+Projects:
+  brine project add PATH [--name NAME]
+  brine project ls
+
+Sessions:
+  brine session new --project P --cli claude|codex|gemini|antigravity|shell [--name N] [--ref REF] [--wait]
+  brine session ls [--stats]
+  brine session screen NAME
+  brine session pause|resume|stop|start NAME
+  brine session rm NAME [--purge | --keep-workspace]   (default: to the trash)
+  brine attach NAME          open a session's terminal right here
+  brine top                  live list of sessions
+
+Brine agent and orchestrators:
+  brine ask [--cli claude|codex|gemini]   talk to the Brine agent (it drives sessions for you)
+  brine mcp [config | token | rotate]     connect your own orchestrator to Brine's MCP endpoint
+  brine autonomy [ask | assist | autopilot]
+  brine approvals [ls | all | approve ID | deny ID]
+  brine audit                what orchestrators and you did
+  brine publish SESSION [--to BRANCH]     push a session's branch to GitHub (never forced)
+  brine takeover|handback SESSION         keep orchestrators off a session, or give it back
+
+Organize:
+  brine folder [ls | add NAME [--parent ID] | rm ID | mv session|project NAME FOLDER_ID]
+  brine trash [ls | restore NAME | empty]
+
+Benchmark:
+  brine bench --project P [--cli shell] [-n 20] [--concurrency 1]
+
+Data dir: $BRINE_DATA_DIR or the OS default (` + "`brine status`" + ` prints it).
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		if err := openCmd(nil); err != nil {
+			fmt.Fprintln(os.Stderr, "brine:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	var err error
+	switch os.Args[1] {
+	case "open":
+		err = openCmd(os.Args[2:])
+	case "pair":
+		err = pairCmd(os.Args[2:])
+	case "devices":
+		err = devicesCmd(os.Args[2:])
+	case "net":
+		err = netCmd(os.Args[2:])
+	case "attach":
+		err = attachCmd(os.Args[2:])
+	case "top":
+		err = topCmd(os.Args[2:])
+	case "folder":
+		err = folderCmd(os.Args[2:])
+	case "trash":
+		err = trashCmd(os.Args[2:])
+	case "accounts", "account":
+		err = accountsCmd(os.Args[2:])
+	case "ask":
+		err = askCmd(os.Args[2:])
+	case "mcp":
+		err = mcpCmd(os.Args[2:])
+	case "autonomy":
+		err = autonomyCmd(os.Args[2:])
+	case "approvals", "approval":
+		err = approvalsCmd(os.Args[2:])
+	case "audit":
+		err = auditCmd(os.Args[2:])
+	case "publish":
+		err = publishCmd(os.Args[2:])
+	case "takeover":
+		err = takeoverCmd(os.Args[2:], true)
+	case "handback":
+		err = takeoverCmd(os.Args[2:], false)
+	case "up":
+		err = up(os.Args[2:])
+		if errors.Is(err, errRestart) {
+			err = restartSelf()
+		}
+	case "start":
+		err = startCmd()
+	case "doctor":
+		err = doctorCmd(os.Args[2:])
+	case "update", "upgrade":
+		err = updateCmd(os.Args[2:])
+	case "status":
+		err = status()
+	case "ui":
+		err = uiCmd(os.Args[2:])
+	case "project":
+		err = project(os.Args[2:])
+	case "session":
+		err = sessionCmd(os.Args[2:])
+	case "bench":
+		err = bench(os.Args[2:])
+	case "version", "--version":
+		fmt.Println("brine", version)
+	case "image":
+		// The session image this build uses (the installer pulls it).
+		fmt.Println(envOr("BRINE_IMAGE", defaultImage))
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+	default:
+		err = fmt.Errorf("unknown command %q", os.Args[1])
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "brine:", err)
+		os.Exit(1)
+	}
+}
+
+// ---------- daemon ----------
+
+func up(args []string) error {
+	fs := flag.NewFlagSet("up", flag.ExitOnError)
+	runtimeName := fs.String("runtime", "", "podman or docker (default: auto)")
+	image := fs.String("image", envOr("BRINE_IMAGE", defaultImage), "session image")
+	max := fs.Int("max", 8, "maximum active sessions")
+	spares := fs.Int("spares", 1, "ready clones kept per project (0 disables)")
+	listen := fs.String("listen", envOr("BRINE_LISTEN", "127.0.0.1:7433"), "web UI address on this computer (loopback; other devices use Settings → Network)")
+	mcpListen := fs.String("mcp-listen", envOr("BRINE_MCP_LISTEN", "127.0.0.1:7434"), `MCP endpoint for orchestrators and the Brine agent ("off" disables). On Linux, use an address containers reach, e.g. the docker0 address`)
+	mcpContainerURL := fs.String("mcp-container-url", os.Getenv("BRINE_MCP_CONTAINER_URL"), "MCP URL as the Brine agent's container sees it (default: derived from --mcp-listen)")
+	fs.Parse(args)
+
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	data := paths.DataDir()
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(data, 0o700)
+
+	// Resolved now: an update replaces the file this process runs from.
+	exe, _ := os.Executable()
+	if p, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = p
+	}
+	var restarting atomic.Bool
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	be, info, err := env.Choose(ctx, *runtimeName)
+	if err != nil {
+		return err
+	}
+	log.Info("runtime", "backend", info.Backend, "flavor", info.Flavor, "version", info.Version, "rootless", info.Rootless)
+	if !info.Rootless {
+		log.Warn("the container runtime is not rootless: a container escape would be root on this machine. Podman rootless is recommended on Linux.")
+	}
+	if ok, _ := be.ImagePresent(ctx, *image); !ok {
+		puller, canPull := be.(interface {
+			Pull(context.Context, string) error
+		})
+		if canPull && strings.Contains(*image, "/") {
+			// A published image (a release install): fetch it in the
+			// background; sessions can start once it is here.
+			log.Info("pulling the session image", "image", *image)
+			go func() {
+				if err := puller.Pull(context.Background(), *image); err != nil {
+					log.Warn("could not pull the session image", "image", *image, "err", err)
+					return
+				}
+				log.Info("session image ready", "image", *image)
+			}()
+		} else {
+			log.Warn("session image not found locally; session creation will fail until it is built or pulled", "image", *image)
+		}
+	}
+
+	st, err := store.Open(paths.DB(data))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	m := session.New(st, be, gitx.New(), session.Config{DataDir: data, Image: *image, MaxActive: *max, Spares: *spares})
+	hub := events.New(1000)
+	m.SetEvents(hub)
+	if rep, err := m.Reconcile(ctx); err != nil {
+		log.Warn("reconcile failed", "err", err)
+	} else {
+		log.Info("reconciled", "stopped", rep.MarkedStopped, "missing", rep.MarkedMissing, "orphans_removed", rep.RemovedOrphans)
+	}
+
+	go m.WatchAttention(ctx, time.Second)
+	if err := m.WarmUp(ctx); err != nil {
+		log.Warn("preparing spare clones failed", "err", err)
+	}
+
+	host, port, err := net.SplitHostPort(*listen)
+	if err != nil {
+		return fmt.Errorf("--listen: %w", err)
+	}
+	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return errors.New("--listen must be a loopback address; turn on local network, Tailscale or Cloudflare in Settings → Network instead")
+	}
+	portNum, err := strconv.Atoi(port)
+	if err != nil {
+		return fmt.Errorf("--listen: bad port %q", port)
+	}
+	token, err := api.LoadOrCreateToken(filepath.Join(data, "ui-token"))
+	if err != nil {
+		return err
+	}
+	pairKey, err := api.LoadOrCreatePairingKey(filepath.Join(data, "pairing.key"))
+	if err != nil {
+		return err
+	}
+	vlt, err := vault.Open(ctx, st, vault.KeySource{
+		Mode: envOr("BRINE_KEYRING", "auto"), Account: session.InstanceID(data), File: filepath.Join(data, "vault.key"),
+	})
+	if err != nil {
+		return fmt.Errorf("vault: %w", err)
+	}
+	if vlt.Where == "file" {
+		log.Warn("no system keychain: the vault key is a 0600 file in the data dir", "file", filepath.Join(data, "vault.key"))
+	}
+	accts := accounts.New(accounts.Config{Store: st, Vault: vlt, DataDir: data, Image: *image, Instance: session.InstanceID(data)})
+	m.SetCredentials(accts)
+	auth := &api.Auth{Token: token, Port: port, Store: st, PairingKey: pairKey, Instance: randomHex(8)}
+
+	// Orchestrator: MCP tools, approvals, audit log, publishing.
+	tokens, err := orch.LoadTokens(filepath.Join(data, "mcp.key"), st)
+	if err != nil {
+		return err
+	}
+	tokens.AgentSession = func(ctx context.Context, id string) (string, bool) {
+		x, err := m.Get(ctx, id)
+		if err != nil || x.Status == store.StatusDeleted || x.Status == store.StatusTrashed || !m.IsAgent(ctx, x) {
+			return "", false
+		}
+		return x.Name, true
+	}
+	gate := &orch.Gate{St: st, Pub: hub}
+	githubSignedIn := func(ctx context.Context) bool {
+		i, err := accts.Get(ctx, "github")
+		return err == nil && i.Connected
+	}
+	publisher := &orch.Publisher{Backend: be, Image: *image, Instance: session.InstanceID(data), St: st,
+		GitHubDir: accts.Dir("github"), SignedIn: githubSignedIn}
+	githubRepos := &orch.GitHubRepos{Backend: be, Image: *image, Instance: session.InstanceID(data),
+		GitHubDir: accts.Dir("github"), SignedIn: githubSignedIn, Dir: filepath.Join(data, "repos")}
+	orchestrator := &orch.Orchestrator{M: m, Gate: gate, Version: version, DataDir: data, Publisher: publisher, Log: log}
+	var mcpSrv *http.Server
+	mcpURL := ""
+	if *mcpListen != "off" && *mcpListen != "" {
+		ml, err := net.Listen("tcp", *mcpListen)
+		if err != nil {
+			return fmt.Errorf("--mcp-listen: %w", err)
+		}
+		_, mport, _ := net.SplitHostPort(ml.Addr().String())
+		mcpURL = "http://" + ml.Addr().String() + "/mcp"
+		cu := *mcpContainerURL
+		loopback := false
+		if cu == "" {
+			gw := env.HostGatewayName
+			if info.Backend == "podman" {
+				gw = "host.containers.internal"
+				// Rootless Podman's slirp4netns sends host.containers.internal
+				// to a host address the endpoint does not listen on; give
+				// Brine's own machine the host's loopback instead.
+				if h, _, _ := net.SplitHostPort(ml.Addr().String()); info.Rootless && isLoopback(h) && haveSlirp() {
+					gw, loopback = env.HostLoopbackAddr, true
+				}
+			}
+			cu = "http://" + gw + ":" + mport + "/mcp"
+		}
+		m.SetAgent(session.AgentConfig{MCPURL: cu, Token: tokens.Agent, HostLoopback: loopback})
+		// No write timeout: wait_for_session and approvals hold a call open.
+		mcpSrv = &http.Server{Handler: orchestrator.MCPHandler(tokens), ReadHeaderTimeout: 10 * time.Second}
+		listeners := []net.Listener{ml}
+		// Linux Docker Engine (also inside WSL): containers reach the host at
+		// the docker0 address, not at 127.0.0.1. Listen there too.
+		if runtime.GOOS == "linux" && info.Backend == "docker" && info.Flavor == "docker" && *mcpContainerURL == "" {
+			if h, _, _ := net.SplitHostPort(ml.Addr().String()); net.ParseIP(h) != nil && net.ParseIP(h).IsLoopback() {
+				if ip := bridgeIP(ifaceAddrs); ip != "" {
+					if bl, err := net.Listen("tcp", net.JoinHostPort(ip, mport)); err == nil {
+						listeners = append(listeners, bl)
+						log.Info("MCP endpoint for containers", "url", "http://"+bl.Addr().String()+"/mcp")
+					} else {
+						log.Warn("MCP: cannot listen on the docker bridge; the Brine agent may not reach Brine", "err", err)
+					}
+				}
+			}
+		}
+		for _, l := range listeners {
+			go func() {
+				if err := mcpSrv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					log.Error("MCP listener stopped", "err", err)
+				}
+			}()
+		}
+		log.Info("MCP endpoint", "url", mcpURL, "for_agent", cu)
+	}
+
+	// Web Push: the VAPID key lives in the data folder. The contact is what
+	// push services may use to reach the operator (BRINE_PUSH_CONTACT).
+	var push *notify.Service
+	if vapid, err := notify.LoadVAPID(filepath.Join(data, "push.key"), os.Getenv("BRINE_PUSH_CONTACT")); err != nil {
+		log.Warn("web push is off", "err", err)
+	} else {
+		push = &notify.Service{St: st, VAPID: vapid, Log: log}
+		go push.Run(ctx, hub)
+	}
+
+	apiSrv := &api.Server{M: m, Hub: hub, Info: info, Version: version, Image: *image, Listen: *listen, Log: log,
+		Auth: auth, VaultWhere: vlt.Where, DataDir: data, Accounts: accts,
+		Orch: orchestrator, Tokens: tokens, MCPURL: mcpURL, Push: push,
+		// The Saltbe account is off unless BRINE_SALTBE_URL names Saltbe's auth service.
+		Saltbe: &saltbe.Account{Issuer: os.Getenv("BRINE_SALTBE_URL"), Secrets: vlt, Settings: st},
+		Chat:   &chat.Service{St: st, M: m, Hub: hub, Log: log},
+		GitHub: githubRepos}
+	updater := &update.Service{Version: version, Commit: commit, Src: update.SourceDir(), Exe: exe,
+		Runtime: info.Backend, LogFile: filepath.Join(data, "update.log"), Log: log,
+		Publish: func(typ string, d any) { hub.Publish(typ, d) },
+		Restart: func() { restarting.Store(true); stop() }}
+	apiSrv.Update = updater
+	go updater.Run(ctx, 20*time.Second, 6*time.Hour)
+	handler := apiSrv.Handler()
+	webHandler := auth.Wrap(handler, web.Handler())
+	netMgr := netx.New(netx.Config{
+		Store: st, Vault: vlt, Handler: webHandler, Port: portNum, DataDir: data, Log: log,
+		SetHosts: auth.SetHosts,
+		Publish:  func(typ string, d any) { hub.Publish(typ, d) },
+	})
+	apiSrv.Net, apiSrv.Addresses = netMgr, netMgr.Addresses
+
+	sock := paths.Socket(data)
+	ul, err := api.ListenUnix(sock)
+	if err != nil {
+		return err
+	}
+	tl, err := net.Listen("tcp", *listen)
+	if err != nil {
+		ul.Close()
+		return err
+	}
+	unixSrv := &http.Server{Handler: api.MarkLocal(handler), ReadHeaderTimeout: 10 * time.Second}
+	webSrv := &http.Server{Handler: webHandler, ReadHeaderTimeout: 10 * time.Second}
+	netMgr.Start(ctx)
+	go func() {
+		<-ctx.Done()
+		netMgr.Close()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		unixSrv.Shutdown(sctx)
+		webSrv.Shutdown(sctx)
+		if mcpSrv != nil {
+			mcpSrv.Close()
+		}
+	}()
+	// The trash empties itself: hourly, items older than the setting.
+	go func() {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			gate.Expire(ctx, 24*time.Hour)
+			if gone, err := apiSrv.EmptyOldTrash(ctx); err != nil {
+				log.Warn("emptying the trash", "err", err)
+			} else if len(gone) > 0 {
+				log.Info("trash emptied", "sessions", gone)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	if !web.Built() {
+		log.Warn("web UI not built into this binary (pnpm --filter brine-ui build)")
+	}
+	log.Info("brined listening", "socket", sock, "web", "http://"+*listen, "data", data, "image", *image, "vault", vlt.Where)
+	go func() {
+		if err := webSrv.Serve(tl); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("web listener stopped", "err", err)
+		}
+	}()
+	err = unixSrv.Serve(ul)
+	_ = os.Remove(sock)
+	if errors.Is(err, http.ErrServerClosed) {
+		if restarting.Load() {
+			log.Info("restarting on the updated brine; sessions keep running", "exe", exe)
+			restartExe = exe
+			return errRestart
+		}
+		log.Info("stopped; sessions keep running")
+		return nil
+	}
+	return err
+}
+
+// restartExe is the binary to start again after an update.
+var restartExe string
+
+// restartSelf replaces this process with the updated brine, same arguments
+// and environment (the same PID, so whatever started it still sees it).
+func restartSelf() error {
+	return syscall.Exec(restartExe, append([]string{restartExe}, os.Args[1:]...), os.Environ())
+}
+
+func uiCmd(args []string) error {
+	fs := flag.NewFlagSet("ui", flag.ExitOnError)
+	open := fs.Bool("open", false, "open the link in the default browser")
+	fs.Parse(args)
+	var h struct {
+		Listen string `json:"listen"`
+	}
+	if err := newClient().do("GET", "/api/v1/health", nil, &h); err != nil {
+		return err
+	}
+	b, err := os.ReadFile(filepath.Join(paths.DataDir(), "ui-token"))
+	if err != nil {
+		return err
+	}
+	link := "http://" + h.Listen + "/auth#t=" + strings.TrimSpace(string(b))
+	if !*open {
+		fmt.Println(link)
+		return nil
+	}
+	return openURL(link)
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = cryptorand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+// ---------- client ----------
+
+type client struct{ hc *http.Client }
+
+func newClient() client {
+	sock := paths.Socket(paths.DataDir())
+	return client{hc: &http.Client{
+		Timeout: 6 * time.Minute,
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		}},
+	}}
+}
+
+func (c client) do(method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, "http://brine"+path, rd)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		if strings.Contains(err.Error(), "connect") {
+			return errors.New("the brine daemon is not running (start it with `brine up`)")
+		}
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		var e struct{ Error string }
+		json.NewDecoder(resp.Body).Decode(&e)
+		return fmt.Errorf("%s (HTTP %d)", e.Error, resp.StatusCode)
+	}
+	if out != nil && resp.StatusCode != http.StatusNoContent {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
+func status() error {
+	fmt.Println("data dir:", paths.DataDir())
+	var h map[string]any
+	if err := newClient().do("GET", "/api/v1/health", nil, &h); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(h, "", "  ")
+	fmt.Println(string(b))
+	return nil
+}
+
+func project(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: brine project add PATH [--name N] | ls")
+	}
+	c := newClient()
+	switch args[0] {
+	case "add":
+		fs := flag.NewFlagSet("project add", flag.ExitOnError)
+		name := fs.String("name", "", "project name")
+		path := ""
+		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+			path, args = args[1], append([]string{args[0]}, args[2:]...)
+		}
+		fs.Parse(args[1:])
+		if path == "" {
+			path = fs.Arg(0)
+		}
+		if path == "" {
+			return errors.New("missing PATH")
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return err
+		}
+		var p store.Project
+		if err := c.do("POST", "/api/v1/projects", map[string]string{"path": abs, "name": *name}, &p); err != nil {
+			return err
+		}
+		fmt.Printf("added project %s (%s)\n", p.Name, p.HostPath)
+	case "ls":
+		var ps []store.Project
+		if err := c.do("GET", "/api/v1/projects", nil, &ps); err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tPATH")
+		for _, p := range ps {
+			fmt.Fprintf(tw, "%s\t%s\n", p.Name, p.HostPath)
+		}
+		tw.Flush()
+	default:
+		return fmt.Errorf("unknown project command %q", args[0])
+	}
+	return nil
+}
+
+type createResp struct {
+	Session store.Session   `json:"session"`
+	Timings session.Timings `json:"timings"`
+}
+
+func sessionCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: brine session new|ls|screen|pause|resume|stop|start|rm")
+	}
+	c := newClient()
+	switch args[0] {
+	case "new":
+		fs := flag.NewFlagSet("session new", flag.ExitOnError)
+		proj := fs.String("project", "", "project name")
+		cli := fs.String("cli", "claude", "claude | codex | gemini | antigravity | shell")
+		name := fs.String("name", "", "session name (default: <project>-N)")
+		ref := fs.String("ref", "", "git ref to start from (default: HEAD)")
+		wait := fs.Bool("wait", true, "wait until the CLI has drawn its first screen")
+		fs.Parse(args[1:])
+		var r createResp
+		if err := c.do("POST", "/api/v1/sessions", session.CreateRequest{Project: *proj, CLI: *cli, Name: *name, Ref: *ref, WaitReady: *wait}, &r); err != nil {
+			return err
+		}
+		t := r.Timings
+		src := "fresh clone"
+		if t.FromSpare {
+			src = "spare clone"
+		}
+		fmt.Printf("session %s ready in %d ms (%s %d, container %d, launch %d, first screen %d)\n",
+			r.Session.Name, t.TotalMs, src, t.CloneMs, t.ContainerMs, t.LaunchMs, t.ReadyMs)
+	case "ls":
+		fs := flag.NewFlagSet("session ls", flag.ExitOnError)
+		stats := fs.Bool("stats", false, "include CPU and memory")
+		fs.Parse(args[1:])
+		q := ""
+		if *stats {
+			q = "?stats=1"
+		}
+		var vs []session.View
+		if err := c.do("GET", "/api/v1/sessions"+q, nil, &vs); err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tPROJECT\tCLI\tSTATUS\tCONTAINER\tCPU\tMEM\tBRANCH")
+		for _, v := range vs {
+			cpu, mem := "-", "-"
+			if v.Stats != nil {
+				cpu = fmt.Sprintf("%.1f%%", v.Stats.CPUPercent)
+				mem = fmt.Sprintf("%d MiB", v.Stats.MemBytes>>20)
+			}
+			status := v.Status
+			if v.Error != "" {
+				status += " (" + v.Error + ")"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, v.Project, v.CLI, status, v.ContainerState, cpu, mem, v.Branch)
+		}
+		tw.Flush()
+	case "screen":
+		if len(args) < 2 {
+			return errors.New("usage: brine session screen NAME")
+		}
+		var r struct{ Text string }
+		if err := c.do("GET", "/api/v1/sessions/"+args[1]+"/screen", nil, &r); err != nil {
+			return err
+		}
+		fmt.Print(r.Text)
+	case "pause", "resume", "stop", "start":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: brine session %s NAME", args[0])
+		}
+		var x store.Session
+		if err := c.do("POST", "/api/v1/sessions/"+args[1]+"/"+args[0], nil, &x); err != nil {
+			return err
+		}
+		fmt.Printf("%s: %s\n", x.Name, x.Status)
+	case "rm":
+		fs := flag.NewFlagSet("session rm", flag.ExitOnError)
+		purge := fs.Bool("purge", false, "also delete the workspace, including uncommitted work")
+		keep := fs.Bool("keep-workspace", false, "keep the workspace on disk")
+		name := ""
+		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+			name, args = args[1], append([]string{args[0]}, args[2:]...)
+		}
+		fs.Parse(args[1:])
+		if name == "" {
+			name = fs.Arg(0)
+		}
+		if name == "" || (*purge && *keep) {
+			return errors.New("usage: brine session rm NAME [--purge | --keep-workspace]")
+		}
+		mode, msg := "trash", "moved to the trash (brine trash restore "+name+")"
+		switch {
+		case *purge:
+			mode, msg = "purge", "deleted, workspace included"
+		case *keep:
+			mode, msg = "keep", "removed; the workspace stays on disk"
+		}
+		if err := c.do("DELETE", "/api/v1/sessions/"+name+"?mode="+mode, nil, nil); err != nil {
+			return err
+		}
+		fmt.Println(name, msg)
+	default:
+		return fmt.Errorf("unknown session command %q", args[0])
+	}
+	return nil
+}
+
+// ---------- benchmark ----------
+
+func bench(args []string) error {
+	fs := flag.NewFlagSet("bench", flag.ExitOnError)
+	proj := fs.String("project", "", "project name")
+	cli := fs.String("cli", "shell", "cli to launch")
+	n := fs.Int("n", 20, "sessions to create")
+	conc := fs.Int("concurrency", 1, "parallel creations")
+	asJSON := fs.Bool("json", false, "print raw results as JSON")
+	pause := fs.Duration("pause", 0, "wait between creations (lets spare clones refill)")
+	fs.Parse(args)
+	if *proj == "" {
+		return errors.New("--project is required")
+	}
+	c := newClient()
+	results := make([]session.Timings, 0, *n)
+	var mu sync.Mutex
+	var failures []string
+	sem := make(chan struct{}, *conc)
+	var wg sync.WaitGroup
+	wall := time.Now()
+	for i := 0; i < *n; i++ {
+		if i > 0 && *pause > 0 {
+			time.Sleep(*pause)
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			name := fmt.Sprintf("bench-%d-%d", time.Now().Unix()%100000, i)
+			var r createResp
+			err := c.do("POST", "/api/v1/sessions", session.CreateRequest{Project: *proj, CLI: *cli, Name: name, WaitReady: true}, &r)
+			mu.Lock()
+			if err != nil {
+				failures = append(failures, err.Error())
+			} else {
+				results = append(results, r.Timings)
+			}
+			mu.Unlock()
+			if err == nil {
+				_ = c.do("DELETE", "/api/v1/sessions/"+name+"?mode=purge", nil, nil)
+			}
+		}(i)
+	}
+	wg.Wait()
+	elapsed := time.Since(wall)
+	if *asJSON {
+		b, _ := json.MarshalIndent(map[string]any{"results": results, "failures": failures}, "", "  ")
+		fmt.Println(string(b))
+	}
+	spares := 0
+	for _, r := range results {
+		if r.FromSpare {
+			spares++
+		}
+	}
+	fmt.Printf("cli=%s n=%d concurrency=%d ok=%d failed=%d from_spare=%d wall=%s\n", *cli, *n, *conc, len(results), len(failures), spares, elapsed.Round(time.Millisecond))
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintln(tw, "stage\tmin\tp50\tp95\tmax\t")
+	for _, st := range []struct {
+		name string
+		get  func(session.Timings) int64
+	}{
+		{"clone", func(t session.Timings) int64 { return t.CloneMs }},
+		{"container", func(t session.Timings) int64 { return t.ContainerMs }},
+		{"launch", func(t session.Timings) int64 { return t.LaunchMs }},
+		{"first screen", func(t session.Timings) int64 { return t.ReadyMs }},
+		{"TOTAL", func(t session.Timings) int64 { return t.TotalMs }},
+	} {
+		vals := make([]int64, 0, len(results))
+		for _, r := range results {
+			vals = append(vals, st.get(r))
+		}
+		mn, p50, p95, mx := pct(vals)
+		fmt.Fprintf(tw, "%s\t%d ms\t%d ms\t%d ms\t%d ms\t\n", st.name, mn, p50, p95, mx)
+	}
+	tw.Flush()
+	for _, f := range failures {
+		fmt.Println("failure:", f)
+	}
+	return nil
+}
+
+func pct(v []int64) (mn, p50, p95, mx int64) {
+	if len(v) == 0 {
+		return
+	}
+	sort.Slice(v, func(i, j int) bool { return v[i] < v[j] })
+	at := func(p float64) int64 {
+		i := int(p*float64(len(v)) + 0.5)
+		if i < 1 {
+			i = 1
+		}
+		if i > len(v) {
+			i = len(v)
+		}
+		return v[i-1]
+	}
+	return v[0], at(0.50), at(0.95), v[len(v)-1]
+}
+
+func isLoopback(host string) bool {
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// haveSlirp reports whether Podman can give a container slirp4netns.
+func haveSlirp() bool {
+	_, err := exec.LookPath("slirp4netns")
+	return err == nil
+}
