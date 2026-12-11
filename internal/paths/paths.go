@@ -3,6 +3,7 @@ package paths
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 )
@@ -15,6 +16,13 @@ func DataDir() string {
 		return d
 	}
 	home, _ := os.UserHomeDir()
+	if home == "" {
+		// A system service may run without HOME: ask the user database
+		// rather than fall back to a folder relative to the working one.
+		if u, err := user.Current(); err == nil {
+			home = u.HomeDir
+		}
+	}
 	if runtime.GOOS == "darwin" {
 		return filepath.Join(home, "Library", "Application Support", "Brine")
 	}

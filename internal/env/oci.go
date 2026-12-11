@@ -199,6 +199,9 @@ func (o *OCI) Create(ctx context.Context, s Spec) error {
 	if err != nil {
 		return err
 	}
+	if err := chownMounts(s, o.rootless); err != nil {
+		return fmt.Errorf("giving the session's folders to the container user: %w", err)
+	}
 	r, err := o.call(ctx, 2*time.Minute, args...)
 	if err != nil {
 		return err
@@ -373,6 +376,9 @@ func (o *OCI) RunCommand(s Spec) (string, []string, []string, error) {
 	args, err := InteractiveArgs(s, o.podman, o.rootless)
 	if err != nil {
 		return "", nil, nil, err
+	}
+	if err := chownMounts(s, o.rootless); err != nil {
+		return "", nil, nil, fmt.Errorf("giving the sign-in folder to the container user: %w", err)
 	}
 	return o.bin, args, o.env, nil
 }

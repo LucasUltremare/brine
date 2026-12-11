@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,6 +54,10 @@ func doctorCmd(args []string) error {
 		if !info.Rootless {
 			warn("The runtime is not rootless: a container escape would be root on this machine.",
 				"Podman rootless is recommended on Linux. On macOS the runtime runs inside a VM, which limits this.")
+			if runtime.GOOS == "linux" && os.Geteuid() != 0 && os.Geteuid() != env.ContainerUID && info.Flavor != "docker-desktop" {
+				bad("Sessions run as uid 1000 and this rootful runtime keeps host ownership, so they cannot write folders Brine makes as uid "+strconv.Itoa(os.Geteuid())+".",
+					"Use Podman rootless (recommended), or run Brine as root or as uid 1000.")
+			}
 		}
 		if present, err := b.ImagePresent(ctx, image); err != nil || !present {
 			fix := "Build it once: " + info.Backend + " build -f image/Dockerfile -t " + image + " . (in the brine source folder)"

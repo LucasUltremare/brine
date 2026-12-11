@@ -213,6 +213,9 @@ func up(args []string) error {
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	data := paths.DataDir()
+	if !filepath.IsAbs(data) {
+		return fmt.Errorf("cannot tell where to keep Brine's data (got %q): set HOME or BRINE_DATA_DIR", data)
+	}
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return err
 	}
@@ -235,6 +238,13 @@ func up(args []string) error {
 	log.Info("runtime", "backend", info.Backend, "flavor", info.Flavor, "version", info.Version, "rootless", info.Rootless)
 	if !info.Rootless {
 		log.Warn("the container runtime is not rootless: a container escape would be root on this machine. Podman rootless is recommended on Linux.")
+	}
+	if env.NeedsChown(info.Rootless) {
+		// Brine runs as root with a rootful runtime: the daemon hands each
+		// session's folders to uid 1000 (env.ChownTree), and its own git
+		// commands must accept clones owned by that user.
+		log.Info("rootful runtime as root: session folders are given to uid 1000 before each container starts")
+		trustAllRepos()
 	}
 	if ok, _ := be.ImagePresent(ctx, *image); !ok {
 		puller, canPull := be.(interface {

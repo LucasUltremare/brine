@@ -80,6 +80,10 @@ download() {
   curl -fsSL --retry 2 -o "$tmp/$1" "$url" || die "could not download $1 from $url"
 }
 
+if [ "$os" = linux ] && [ "$(id -u)" = 0 ]; then
+  echo "Note: installing as root. Brine works with a rootful runtime (it hands session" >&2
+  echo "folders to uid 1000), but Podman rootless under a normal user is safer." >&2
+fi
 say "Downloading Brine ${version:-(latest)} for $os/$arch"
 download SHA256SUMS
 download "$file"
