@@ -30,6 +30,7 @@ import { navigate, type Route } from "../lib/router";
 import { AGENT_PROJECT, phaseOf, type Phase, type Session } from "../lib/sessions";
 import { BrineCube, CLI_COLOR } from "../components/cli-cube";
 import { InlineApprovals, ModeSwitch } from "../components/agent";
+import { AutopilotSummary, PlanPanel, StopAutopilot } from "../components/autopilot";
 import { Icon } from "../components/icons";
 import { MenuButton } from "../components/menu";
 import { Sheet } from "../components/sheet";
@@ -116,6 +117,7 @@ export function BrinePage({
           <div className="hidden md:block">
             <ModeSwitch onError={onError} />
           </div>
+          <StopAutopilot onError={onError} />
           <div className="seg" role="group" aria-label="Chat or shell">
             <button
               type="button"
@@ -161,6 +163,9 @@ export function BrinePage({
         )}
       </section>
       <aside className="side hidden w-[272px] shrink-0 flex-col xl:flex" aria-label="Conversations">
+        <div className="-mx-1 mb-2 max-h-[60%] shrink-0 overflow-auto empty:hidden">
+          <PlanPanel onError={onError} />
+        </div>
         {route.tab === "chat" ? <InThisConversation messages={chat.messages} /> : null}
         <ThreadList
           ov={ov}
@@ -361,6 +366,7 @@ export function ChatView({
   return (
     <>
       <div ref={scroller} onScroll={onScroll} className="scroll relative">
+        {narrow ? null : <AutopilotSummary onError={onError} idle={empty} />}
         {empty ? (
           <Welcome
             onPick={(t) => void submit(t)}
@@ -541,6 +547,9 @@ const TOOL_WORDS: Record<string, [doing: string, done: string]> = {
   trash_session: ["Moving a session to the trash", "Moved a session to the trash"],
   publish_branch: ["Publishing a branch", "Published a branch"],
   host_exec: ["Running on this computer", "Ran on this computer"],
+  get_plan: ["Reading the plan", "Read the plan"],
+  set_plan: ["Writing the plan", "Wrote the plan"],
+  update_step: ["Marking a plan step", "Marked a plan step"],
   shell: ["Running a command", "Ran a command"],
 };
 

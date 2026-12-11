@@ -234,6 +234,53 @@ export interface AuditEntry {
   target: string;
   detail: string;
   outcome: string;
+  /** What it counts as in the Autopilot digest. */
+  kind?: "answer" | "start" | "stop" | "publish" | "plan" | "undo";
+  /** The plan step it was for. */
+  step?: number;
+  session_id?: string;
+  /** An answer's prompt, first line, and what was typed. Untrusted: shown as text only. */
+  prompt?: string;
+  answer?: string;
+}
+
+export type StepState = "todo" | "doing" | "blocked" | "done";
+export interface PlanStep {
+  n: number;
+  text: string;
+  session?: string;
+  state: StepState;
+  note?: string;
+  updated_at: string;
+}
+export interface Plan {
+  id: string;
+  title: string;
+  created_at: string;
+  steps: PlanStep[];
+}
+/** A step as sent to PUT /api/v1/plan; was is the number it had, so it keeps its state. */
+export interface StepIn {
+  text: string;
+  session?: string;
+  state?: StepState;
+  was?: number;
+}
+export interface DigestEntry extends AuditEntry {
+  /** Undo is offered: the latest automatic answer in a running session. */
+  undo?: boolean;
+  undone?: boolean;
+}
+export interface Digest {
+  mode: Autonomy;
+  /** Autopilot is on: the window runs from since to now. Otherwise it is the last 24 hours. */
+  running: boolean;
+  since: string;
+  until: string;
+  last_run?: { since: string; until?: string };
+  counts: { answered: number; finished: number; published: number; needs_you: number };
+  activity: DigestEntry[];
+  total: number;
 }
 
 const id = encodeURIComponent;
@@ -310,6 +357,13 @@ export const api = {
   approvals: (status = "pending") => call<Approval[]>("GET", `/api/v1/approvals?status=${status}`),
   decide: (a: string, approve: boolean) => call<Approval>("POST", `/api/v1/approvals/${id(a)}`, { approve }),
   audit: (before = 0) => call<AuditEntry[]>("GET", `/api/v1/audit?before=${before}`),
+  plan: () => call<{ plan: Plan | null }>("GET", "/api/v1/plan"),
+  setPlan: (title: string, steps: StepIn[]) => call<{ plan: Plan }>("PUT", "/api/v1/plan", { title, steps }),
+  markStep: (n: number, state: StepState) => call<PlanStep>("PATCH", `/api/v1/plan/steps/${n}`, { state }),
+  clearPlan: () => call<void>("DELETE", "/api/v1/plan"),
+  digest: () => call<Digest>("GET", "/api/v1/agent/digest"),
+  /** Puts a session's files back to before an automatic answer. */
+  undo: (entry: number) => call<AuditEntry>("POST", `/api/v1/audit/${entry}/undo`, undefined, 3 * 60_000),
   takeOver: (s: string, on: boolean) =>
     call<{ taken_over: boolean }>("POST", `/api/v1/sessions/${id(s)}/takeover`, { on }),
   publish: (s: string, to?: string) =>
