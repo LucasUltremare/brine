@@ -66,6 +66,7 @@ func TestViewOnlyDevice(t *testing.T) {
 		{"POST", "/api/v1/sessions/s-1/pr"},
 		{"GET", "/api/v1/accounts/claude/sign-in"},
 		{"GET", "/api/v1/mcp/token"},
+		{"PUT", "/api/v1/projects/p-1/agent-rule"},
 	} {
 		if w := e.do(c.m, lan, c.p, dev, `{}`); w.Code != 403 {
 			t.Errorf("%s %s by a viewer: %d", c.m, c.p, w.Code)

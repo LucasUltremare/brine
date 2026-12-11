@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -34,6 +35,9 @@ const (
 	// SettingDefaultPush + project id: "1" lets publish_branch push to the
 	// default branch like any other branch.
 	SettingDefaultPush = "agent.default_push."
+	// SettingProjectRule + project id: the project's rules, as JSON
+	// (ProjectRule). Missing or empty = the default rule.
+	SettingProjectRule = "agent.project_rule."
 )
 
 // Risk classes an action.
@@ -138,6 +142,17 @@ type Request struct {
 	Summary string // what the user reads before approving
 	Risk    Risk
 	Args    any // hashed: the approval covers exactly these arguments
+	// Scope, when set, applies the project's rules (ProjectRule) first.
+	Scope *Scope
+}
+
+// Scope is the project a request starts a session in.
+type Scope struct {
+	ProjectID string
+	Project   string // name, for messages
+	// Running counts the sessions the orchestrator started in the project
+	// that are still active.
+	Running int
 }
 
 func argsHash(action string, args any) string {
@@ -155,6 +170,15 @@ func newApprovalID() string {
 // Check lets the action through, or asks the user and waits for the answer.
 // It returns how it passed: "auto" or "approved".
 func (g *Gate) Check(ctx context.Context, r Request) (string, error) {
+	if sc := r.Scope; sc != nil {
+		rule, err := g.CheckProject(ctx, sc.ProjectID, sc.Project, sc.Running)
+		if err != nil {
+			return "", err
+		}
+		if rule.Sessions == AccessAsk {
+			r.Risk = max(r.Risk, RiskAlways)
+		}
+	}
 	if !Needs(g.Mode(ctx), r.Risk) {
 		return "auto", nil
 	}
@@ -280,4 +304,106 @@ func (g *Gate) wake(id string) {
 		default:
 		}
 	}
+}
+
+// Access says whether the orchestrator may start sessions in a project.
+type Access string
+
+// Project access levels.
+const (
+	AccessAllow Access = "allow" // default: the autonomy mode decides
+	AccessAsk   Access = "ask"   // always asks, even on Autopilot
+	AccessNever Access = "never" // refused
+)
+
+// MaxRunningLimit bounds ProjectRule.MaxRunning.
+const MaxRunningLimit = 50
+
+// ProjectRule is what the orchestrator may do in one project on its own.
+// The zero value (and a missing setting) is the default: no extra limit.
+type ProjectRule struct {
+	Sessions   Access `json:"sessions"`
+	MaxRunning int    `json:"max_running"` // sessions it started, active at once; 0 = no cap
+}
+
+// IsDefault reports whether the rule changes nothing.
+func (r ProjectRule) IsDefault() bool {
+	return (r.Sessions == "" || r.Sessions == AccessAllow) && r.MaxRunning == 0
+}
+
+// Validate checks the rule and fills in the default access.
+func (r *ProjectRule) Validate() error {
+	switch r.Sessions {
+	case "":
+		r.Sessions = AccessAllow
+	case AccessAllow, AccessAsk, AccessNever:
+	default:
+		return fmt.Errorf("sessions must be allow, ask or never, not %q", r.Sessions)
+	}
+	if r.MaxRunning < 0 || r.MaxRunning > MaxRunningLimit {
+		return fmt.Errorf("max_running must be 0 (no cap) to %d", MaxRunningLimit)
+	}
+	return nil
+}
+
+// ProjectRule reads a project's rule. An unreadable rule asks: it fails
+// closed rather than open.
+func (g *Gate) ProjectRule(ctx context.Context, projectID string) ProjectRule {
+	def := ProjectRule{Sessions: AccessAllow}
+	v, ok, err := g.St.Setting(ctx, SettingProjectRule+projectID)
+	if err != nil {
+		return ProjectRule{Sessions: AccessAsk}
+	}
+	if !ok || v == "" {
+		return def
+	}
+	var r ProjectRule
+	if json.Unmarshal([]byte(v), &r) != nil || r.Validate() != nil {
+		return ProjectRule{Sessions: AccessAsk}
+	}
+	return r
+}
+
+// SetProjectRule stores a project's rule and audits the change.
+func (g *Gate) SetProjectRule(ctx context.Context, projectID, project string, r ProjectRule, by string) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	v := ""
+	if !r.IsDefault() {
+		b, _ := json.Marshal(r)
+		v = string(b)
+	}
+	if err := g.St.SetSetting(ctx, SettingProjectRule+projectID, v); err != nil {
+		return err
+	}
+	g.Audit(ctx, store.AuditEntry{Actor: by, Action: "set_project_rule", Target: project, Detail: r.String(), Outcome: "ok"})
+	return nil
+}
+
+func (r ProjectRule) String() string {
+	s := "sessions: " + string(r.Sessions) + ", max running: "
+	if r.MaxRunning == 0 {
+		return s + "no cap"
+	}
+	return s + strconv.Itoa(r.MaxRunning)
+}
+
+// RuleError is a request a project's rule refuses outright.
+type RuleError struct{ Msg string }
+
+func (e *RuleError) Error() string { return e.Msg }
+
+// CheckProject applies a project's rule to starting one more session there,
+// with running sessions already started by the orchestrator. It returns the
+// rule, or a *RuleError when the rule refuses.
+func (g *Gate) CheckProject(ctx context.Context, projectID, project string, running int) (ProjectRule, error) {
+	r := g.ProjectRule(ctx, projectID)
+	if r.Sessions == AccessNever {
+		return r, &RuleError{fmt.Sprintf("Brine may not start sessions in project %q: the user set it to Never in Settings → Brine agent. Ask the user to start it themselves or to change the rule.", project)}
+	}
+	if r.MaxRunning > 0 && running >= r.MaxRunning {
+		return r, &RuleError{fmt.Sprintf("project %q allows at most %d session(s) started by Brine at once, and %d are running. Stop or trash one first (or ask the user to raise the limit in Settings → Brine agent).", project, r.MaxRunning, running)}
+	}
+	return r, nil
 }

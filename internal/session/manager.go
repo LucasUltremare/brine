@@ -225,6 +225,10 @@ type CreateRequest struct {
 	CreatedBy string `json:"created_by,omitempty"`
 	// WaitReady blocks until the CLI has drawn its first screen.
 	WaitReady bool `json:"wait_ready,omitempty"`
+	// Guard, when set, runs under the create lock just before the session
+	// row is inserted, with the project's sessions; an error refuses the
+	// create. The orchestrator uses it to hold per-project limits.
+	Guard func(ctx context.Context, p store.Project, sessions []store.Session) error `json:"-"`
 }
 
 // Timings break a creation down, in milliseconds.
@@ -261,6 +265,21 @@ func (m *Manager) reserve(ctx context.Context, req CreateRequest) (store.Session
 	}
 	if n >= m.cfg.MaxActive {
 		return x, p, fmt.Errorf("%w: %d active sessions (max %d)", ErrLimit, n, m.cfg.MaxActive)
+	}
+	if req.Guard != nil {
+		all, err := m.st.Sessions(ctx, false)
+		if err != nil {
+			return x, p, err
+		}
+		mine := all[:0]
+		for _, s := range all {
+			if s.ProjectID == p.ID {
+				mine = append(mine, s)
+			}
+		}
+		if err := req.Guard(ctx, p, mine); err != nil {
+			return x, p, err
+		}
 	}
 	name := req.Name
 	if name == "" {

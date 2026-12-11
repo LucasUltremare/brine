@@ -62,7 +62,7 @@ var readOnly = map[string]any{"readOnlyHint": true}
 func (o *Orchestrator) Tools() []Tool {
 	sess := str("Session name or id")
 	return []Tool{
-		{Name: "list_projects", Description: "List the git projects sessions can be created in.",
+		{Name: "list_projects", Description: "List the git projects sessions can be created in, with the user's rules for each: sessions \"ask\" (starting one always needs the user's approval) or \"never\" (not allowed), and max_running (how many sessions you may have running there at once).",
 			InputSchema: obj(map[string]any{}), Annotations: readOnly, run: o.listProjects},
 		{Name: "list_sessions", Description: "List sessions with their CLI, status (running, paused, stopped...), attention (working, waiting = needs the user, done = finished its turn) and branch.",
 			InputSchema: obj(map[string]any{}), Annotations: readOnly, run: o.listSessions},
@@ -220,11 +220,18 @@ func (o *Orchestrator) listProjects(ctx context.Context, _ Caller, args json.Raw
 	type p struct {
 		Name string `json:"name"`
 		Path string `json:"path"`
+		// The user's rules for this project, when not the default.
+		Sessions   Access `json:"sessions,omitempty"`
+		MaxRunning int    `json:"max_running,omitempty"`
 	}
 	out := []p{}
 	for _, x := range ps {
 		if x.Name != session.AgentProject {
-			out = append(out, p{x.Name, x.HostPath})
+			e := p{Name: x.Name, Path: x.HostPath}
+			if rule := o.Gate.ProjectRule(ctx, x.ID); !rule.IsDefault() {
+				e.Sessions, e.MaxRunning = rule.Sessions, rule.MaxRunning
+			}
+			out = append(out, e)
 		}
 	}
 	return asJSON(map[string]any{"projects": out})
@@ -333,13 +340,41 @@ func (o *Orchestrator) createSession(ctx context.Context, c Caller, args json.Ra
 	}
 	r := Request{Action: "create_session", Target: a.Project, Risk: RiskAct, Args: a,
 		Summary: fmt.Sprintf("Start a %s session in %s", a.CLI, a.Project)}
+	// The project's rules (gate.go). An unknown project is left to Create.
+	if p, err := o.M.Store().Project(ctx, a.Project); err == nil {
+		all, err := o.M.Store().Sessions(ctx, false)
+		if err != nil {
+			return "", err
+		}
+		r.Scope = &Scope{ProjectID: p.ID, Project: p.Name, Running: startedByOrch(all, p.ID)}
+	}
+	// Checked again under the create lock: an approval may take minutes, and
+	// calls may race.
+	guard := func(ctx context.Context, p store.Project, list []store.Session) error {
+		_, err := o.Gate.CheckProject(ctx, p.ID, p.Name, startedByOrch(list, p.ID))
+		return err
+	}
 	return o.gated(ctx, c, r, func() (string, error) {
-		x, _, err := o.M.Create(ctx, session.CreateRequest{Project: a.Project, CLI: a.CLI, Name: a.Name, CreatedBy: "orchestrator", WaitReady: true})
+		x, _, err := o.M.Create(ctx, session.CreateRequest{Project: a.Project, CLI: a.CLI, Name: a.Name, CreatedBy: "orchestrator", WaitReady: true, Guard: guard})
 		if err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Created session %s (%s) on branch %s. Use send_input to give it a task.", x.Name, x.CLI, x.Branch), nil
 	})
+}
+
+// startedByOrch counts a project's active sessions the orchestrator started.
+func startedByOrch(list []store.Session, projectID string) int {
+	n := 0
+	for _, x := range list {
+		if x.ProjectID == projectID && x.CreatedBy == "orchestrator" {
+			switch x.Status {
+			case store.StatusCreating, store.StatusRunning, store.StatusPaused:
+				n++
+			}
+		}
+	}
+	return n
 }
 
 func (o *Orchestrator) readOutput(ctx context.Context, c Caller, args json.RawMessage) (string, error) {

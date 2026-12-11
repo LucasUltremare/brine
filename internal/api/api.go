@@ -138,6 +138,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/chat/{id}/stop", s.stopChat)
 	mux.HandleFunc("DELETE /api/v1/chat/{id}", s.deleteChat)
 	mux.HandleFunc("PUT /api/v1/projects/{id}/default-push", s.putDefaultPush)
+	mux.HandleFunc("PUT /api/v1/projects/{id}/agent-rule", s.putProjectRule)
 	mux.HandleFunc("GET /api/v1/approvals", s.listApprovals)
 	mux.HandleFunc("POST /api/v1/approvals/{id}", s.decideApproval)
 	mux.HandleFunc("GET /api/v1/audit", s.listAudit)

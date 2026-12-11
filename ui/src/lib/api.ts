@@ -204,6 +204,15 @@ export interface AgentInfo {
   mcp_url?: string;
   pending: number;
   default_push: Record<string, boolean>;
+  /** Projects whose rule is not the default, by project id. */
+  rules: Record<string, ProjectRule>;
+}
+export type ProjectAccess = "allow" | "ask" | "never";
+/** What the Brine agent may do in one project on its own. */
+export interface ProjectRule {
+  sessions: ProjectAccess;
+  /** Sessions it started, running at once; 0 = no limit. */
+  max_running: number;
 }
 export interface Approval {
   id: string;
@@ -293,6 +302,8 @@ export const api = {
   setAutonomy: (mode: Autonomy) => call<AgentInfo>("PUT", "/api/v1/agent", { mode }),
   setDefaultPush: (project: string, allow: boolean) =>
     call<AgentInfo>("PUT", `/api/v1/projects/${id(project)}/default-push`, { allow }),
+  setProjectRule: (project: string, rule: ProjectRule) =>
+    call<AgentInfo>("PUT", `/api/v1/projects/${id(project)}/agent-rule`, rule),
   askBrine: (cli?: CLI) => call<Session>("POST", "/api/v1/agent/ask", cli ? { cli } : {}),
   approvals: (status = "pending") => call<Approval[]>("GET", `/api/v1/approvals?status=${status}`),
   decide: (a: string, approve: boolean) => call<Approval>("POST", `/api/v1/approvals/${id(a)}`, { approve }),

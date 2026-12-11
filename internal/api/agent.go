@@ -36,6 +36,8 @@ type agentInfo struct {
 	MCPURL      string          `json:"mcp_url,omitempty"`
 	Pending     int             `json:"pending"`
 	DefaultPush map[string]bool `json:"default_push"`
+	// Rules holds the projects whose rule is not the default.
+	Rules map[string]orch.ProjectRule `json:"rules"`
 }
 
 func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +45,8 @@ func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	info := agentInfo{Mode: s.Orch.Gate.Mode(ctx), MCPEnabled: s.MCPURL != "", MCPURL: s.MCPURL, DefaultPush: map[string]bool{}}
+	info := agentInfo{Mode: s.Orch.Gate.Mode(ctx), MCPEnabled: s.MCPURL != "", MCPURL: s.MCPURL,
+		DefaultPush: map[string]bool{}, Rules: map[string]orch.ProjectRule{}}
 	if p, err := s.M.Store().Approvals(ctx, store.ApprovalPending, 100); err == nil {
 		info.Pending = len(p)
 	}
@@ -51,6 +54,9 @@ func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
 		for _, p := range ps {
 			if v, _, _ := s.M.Store().Setting(ctx, orch.SettingDefaultPush+p.ID); v == "1" {
 				info.DefaultPush[p.ID] = true
+			}
+			if rule := s.Orch.Gate.ProjectRule(ctx, p.ID); !rule.IsDefault() {
+				info.Rules[p.ID] = rule
 			}
 		}
 	}
@@ -101,6 +107,38 @@ func (s *Server) putDefaultPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Orch.Gate.Audit(ctx, store.AuditEntry{Actor: who(r), Action: "set_default_push", Target: p.Name, Detail: strconv.FormatBool(req.Allow), Outcome: "ok"})
+	s.getAgent(w, r)
+}
+
+// putProjectRule sets what the orchestrator may do in one project on its own
+// (gate.go enforces it). The gate audits the change.
+func (s *Server) putProjectRule(w http.ResponseWriter, r *http.Request) {
+	if !s.needOrch(w) {
+		return
+	}
+	var req orch.ProjectRule
+	if err := decode(r, &req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeErr(w, errors.Join(session.ErrBadRequest, err))
+		return
+	}
+	ctx := r.Context()
+	p, err := s.M.Store().Project(ctx, r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if p.Name == session.AgentProject {
+		writeErr(w, errors.Join(session.ErrBadRequest, errors.New("the Brine agent's own project has no rules")))
+		return
+	}
+	if err := s.Orch.Gate.SetProjectRule(ctx, p.ID, p.Name, req, who(r)); err != nil {
+		writeErr(w, err)
+		return
+	}
 	s.getAgent(w, r)
 }
 

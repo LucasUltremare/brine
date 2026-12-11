@@ -47,6 +47,7 @@ export const ACTION_LABEL: Record<string, string> = {
   deny: "Denied",
   set_autonomy: "Autonomy changed",
   set_default_push: "Default-branch pushes",
+  set_project_rule: "Project rule",
   take_over: "Took over",
   hand_back: "Handed back",
   rotate_mcp_token: "New MCP token",

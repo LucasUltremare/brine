@@ -1,12 +1,13 @@
 import { cn } from "../brand";
 import { useCallback, useEffect, useState } from "react";
 import { ACTION_LABEL, useAgentInfo, usePendingApprovals } from "../lib/agent";
-import { api, type Approval, type AuditEntry, type Autonomy } from "../lib/api";
+import { ACCESS, brineRunning, ruleFor, ruleSummary, stepLimit } from "../lib/agent-rules";
+import { api, type AgentInfo, type Approval, type AuditEntry, type Autonomy, type ProjectRule } from "../lib/api";
 import { dock } from "../lib/brine-dock";
 import { useFeed, useFeedEvent } from "../lib/feed";
 import { useReadOnly } from "../lib/me";
 import { navigate } from "../lib/router";
-import { AGENT_PROJECT, ago } from "../lib/sessions";
+import { AGENT_PROJECT, ago, type Project } from "../lib/sessions";
 import { Icon, type IconName } from "./icons";
 import { Switch } from "./status";
 
@@ -123,6 +124,8 @@ export function AgentPanel({ onError }: { onError: (m: string) => void }) {
         </div>
       </section>
 
+      {own.length ? <ProjectRules projects={own} info={info} set={set} onError={onError} /> : null}
+
       {own.length ? (
         <section aria-label="Default-branch pushes">
           <h3 className="h3 mb-2 mt-2">Pushes to the default branch</h3>
@@ -170,6 +173,97 @@ export function AgentPanel({ onError }: { onError: (m: string) => void }) {
 
       <AuditLog onError={onError} />
     </>
+  );
+}
+
+/** Where Brine may start sessions, and how many of its own may run at once. The server enforces it. */
+function ProjectRules({
+  projects,
+  info,
+  set,
+  onError,
+}: {
+  projects: Project[];
+  info: AgentInfo | null;
+  set: (i: AgentInfo) => void;
+  onError: (m: string) => void;
+}) {
+  const { sessions } = useFeed();
+  const readOnly = useReadOnly();
+  const [busy, setBusy] = useState<string | null>(null);
+  const save = (id: string, rule: ProjectRule) => {
+    setBusy(id);
+    api
+      .setProjectRule(id, rule)
+      .then(set)
+      .catch((e: Error) => onError(e.message))
+      .finally(() => setBusy(null));
+  };
+  return (
+    <section aria-label="Allowed projects">
+      <h3 className="h3 mb-2 mt-2">Allowed projects</h3>
+      <ul className="card divide">
+        {projects.map((p) => {
+          const rule = ruleFor(info, p.id);
+          const off = !info || readOnly || busy === p.id;
+          return (
+            <li key={p.id} className="srow flex-wrap">
+              <span className="ic">
+                <Icon name="repo" size={16} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="h3 trunc text-[13.5px]">{p.name}</p>
+                <p className="sub">{ruleSummary(rule, brineRunning(sessions, p.id))}</p>
+              </div>
+              <div className="seg" role="group" aria-label={`May Brine start sessions in ${p.name}`}>
+                {ACCESS.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    title={a.hint}
+                    aria-pressed={rule.sessions === a.id}
+                    disabled={off}
+                    onClick={() => rule.sessions !== a.id && save(p.id, { ...rule, sessions: a.id })}
+                  >
+                    {a.label}
+                  </button>
+                ))}
+              </div>
+              <div
+                className="seg items-center"
+                role="group"
+                aria-label={`Sessions Brine may run at once in ${p.name}`}
+                title="Sessions Brine started, running at once. 0 means no limit."
+              >
+                <button
+                  type="button"
+                  aria-label="Fewer"
+                  disabled={off || rule.sessions === "never" || rule.max_running === 0}
+                  onClick={() => save(p.id, { ...rule, max_running: stepLimit(rule.max_running, -1) })}
+                >
+                  −
+                </button>
+                <span className="min-w-[64px] cursor-default text-[var(--t1)]">
+                  {rule.max_running ? `${rule.max_running} at once` : "No limit"}
+                </span>
+                <button
+                  type="button"
+                  aria-label="More"
+                  disabled={off || rule.sessions === "never"}
+                  onClick={() => save(p.id, { ...rule, max_running: stepLimit(rule.max_running, 1) })}
+                >
+                  +
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="sub mt-2">
+        Where Brine may start sessions on its own, and how many of its own may run at once. Applies to any orchestrator
+        you connect. Sessions you start are not counted.
+      </p>
+    </section>
   );
 }
 

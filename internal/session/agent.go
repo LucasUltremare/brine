@@ -64,6 +64,9 @@ Rules:
   it again with the same arguments to keep waiting. Never try to work around
   a denial.
 - A session the user has taken over is read-only for you.
+- The user may limit, per project, whether you may start sessions there and
+  how many may run at once (list_projects shows it). When a tool says a rule
+  refuses, tell the user; do not try another project to get around it.
 - Keep the user informed: what you started, where, and what is waiting on them.
 `
 
