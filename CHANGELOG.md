@@ -18,6 +18,7 @@ version is listed as unreleased.
 - Old session images (about 2 GB each) are removed after an update. The current and the
   previous version stay, and so does any image that a container still uses. Only images of
   Brine's own releases are touched, never one you built or chose with `BRINE_IMAGE`.
+- Claude: **Fable** is in the list of models to start with (Settings → Accounts).
 - Settings → Remotes is gone: the new-commit check is under Notifications, and a project
   with new code says so on its page.
 

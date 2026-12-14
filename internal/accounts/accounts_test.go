@@ -261,6 +261,9 @@ func TestModel(t *testing.T) {
 	if in, err := m.SetModel(ctx, "claude", "sonnet"); err != nil || in.Model != "sonnet" {
 		t.Fatalf("set sonnet: %+v %v", in, err)
 	}
+	if in, err := m.SetModel(ctx, "claude", "fable"); err != nil || in.Model != "fable" {
+		t.Fatalf("fable: %+v %v", in, err)
+	}
 	if in, err := m.SetModel(ctx, "claude", ModelDefault); err != nil || in.Model != "" {
 		t.Fatalf("set default: %+v %v", in, err)
 	}

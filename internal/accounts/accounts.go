@@ -431,7 +431,7 @@ func randomHex(n int) string {
 // leaves the choice to the CLI. Aliases, not versions: the CLI maps them to
 // its newest model.
 var modelChoices = map[string][]string{
-	"claude": {ModelDefault, "opus", "sonnet", "haiku"},
+	"claude": {ModelDefault, "fable", "opus", "sonnet", "haiku"},
 }
 
 // ModelDefault leaves the model to the CLI.
