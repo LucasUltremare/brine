@@ -237,7 +237,7 @@ func (a *Account) Begin(ctx context.Context, back string, done func(Profile, err
 	q.Set("response_type", "code")
 	q.Set("client_id", a.clientID())
 	q.Set("redirect_uri", redirect)
-	q.Set("scope", "openid email profile offline_access")
+	q.Set("scope", "openid email profile")
 	q.Set("state", state)
 	q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(sum[:]))
 	q.Set("code_challenge_method", "S256")
