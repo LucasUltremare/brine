@@ -46,3 +46,28 @@ func TestBrineMachineFollowsAgentSettings(t *testing.T) {
 		t.Fatalf("stopped machine: %+v %v", z, err)
 	}
 }
+
+// Two files attached at once both ask for a machine that is not there yet.
+func TestBrineMachineIsCreatedOnce(t *testing.T) {
+	m, _, _ := setup(t, 8)
+	m.SetAgent(AgentConfig{MCPURL: "http://10.0.2.2:7434/mcp", Token: func(string) string { return "t" }})
+	ids, errs := make(chan string, 4), make(chan error, 4)
+	for range 4 {
+		go func() {
+			x, err := m.BrineMachine(context.Background())
+			ids <- x.ID
+			errs <- err
+		}()
+	}
+	first := <-ids
+	for range 3 {
+		if id := <-ids; id != first {
+			t.Errorf("another machine: %s and %s", id, first)
+		}
+	}
+	for range 4 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+}

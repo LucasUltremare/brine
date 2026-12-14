@@ -223,7 +223,7 @@ func (o *OCI) Exec(ctx context.Context, name string, argv []string, eo ExecOpts)
 	}
 	args = append(args, "--user", ContainerUser, "--workdir", orDefault(eo.Workdir, Workdir), name)
 	args = append(args, argv...)
-	return o.run.Run(ctx, o.bin, args, execx.Opts{Stdin: eo.Stdin, Timeout: eo.Timeout, Env: o.env})
+	return o.run.Run(ctx, o.bin, args, execx.Opts{Stdin: eo.Stdin, Timeout: eo.Timeout, Env: o.env, MaxBytes: eo.MaxBytes})
 }
 
 func (o *OCI) simple(ctx context.Context, what string, timeout time.Duration, args ...string) error {

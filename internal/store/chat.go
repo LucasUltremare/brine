@@ -21,7 +21,7 @@ type ChatThread struct {
 
 // ChatPart is a piece of a message: text, or a tool Brine used.
 type ChatPart struct {
-	Type   string `json:"type"` // text | tool
+	Type   string `json:"type"` // text | tool | file (its name only)
 	Text   string `json:"text,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Name   string `json:"name,omitempty"`

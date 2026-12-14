@@ -6,6 +6,8 @@ import { Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, wsURL } from "../lib/api";
 import { backoff } from "../lib/backoff";
+import { copyText, frames, osc52, readClipboard } from "../lib/clipboard";
+import { addSessionFile, filesIn, pickFiles } from "../lib/files";
 import { useFeed } from "../lib/feed";
 import { withCtrl } from "../lib/keys";
 import { useReadOnly } from "../lib/me";
@@ -61,6 +63,7 @@ function useViewportHeight(): number | null {
   return h;
 }
 
+const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 const touch = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 
 /** Sessions in rail order: running first, then the rest; newest first inside each. */
@@ -270,6 +273,7 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
             shell={shellTabs.active === MAIN_TAB ? undefined : shellTabs.active}
             onState={setTerm}
             onStep={step}
+            onError={onError}
           />
         ) : session ? (
           <NotRunning session={session} onError={onError} />
@@ -611,12 +615,14 @@ function TerminalView({
   shell,
   onState,
   onStep,
+  onError,
 }: {
   session: Session;
   /** An extra shell's id; the CLI's own terminal when absent. */
   shell?: string;
   onState: (s: TermState) => void;
   onStep: (dir: Step) => void;
+  onError: (m: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const { termFontSize } = usePrefs();
@@ -630,7 +636,39 @@ function TerminalView({
     stepRef.current = onStep;
     stateRef.current = onState;
   });
-  const io = useRef<{ send: (d: string) => void; focus: () => void }>({ send: () => {}, focus: () => {} });
+  const io = useRef<{ send: (d: string) => void; paste: (d: string) => void; focus: () => void }>({
+    send: () => {},
+    paste: () => {},
+    focus: () => {},
+  });
+  const [copied, setCopied] = useState(false);
+  const [sending, setSending] = useState(0);
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+
+  // A file goes to the session's container, and its path is typed for the CLI:
+  // Claude Code turns an image's path into the image.
+  const attach = async (files: File[]) => {
+    if (readOnly || !files.length) return;
+    setSending((n) => n + files.length);
+    for (const f of files) {
+      try {
+        io.current.paste((await addSessionFile(session.id, f)) + " ");
+      } catch (e) {
+        onError((e as Error).message);
+      } finally {
+        setSending((n) => n - 1);
+      }
+    }
+  };
+  const attachRef = useRef(attach);
+  useEffect(() => {
+    attachRef.current = attach;
+  });
 
   useEffect(() => {
     const el = host.current;
@@ -670,8 +708,45 @@ function TerminalView({
         stepRef.current("waiting");
         return false;
       }
+      // Ctrl+V pastes and Ctrl+C copies a selection, as everywhere else: left
+      // to the browser, which then fires the paste and copy events. (xterm.js
+      // would send the control characters.) On a Mac those are Cmd+V and Cmd+C.
+      if (!mac && e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (e.code === "KeyV") return false;
+        if (e.code === "KeyC" && term.hasSelection()) {
+          if (e.type === "keydown") setTimeout(() => term.clearSelection(), 50);
+          return false;
+        }
+      }
       return true;
     });
+    // tmux owns the mouse, so it is tmux that hands over what was selected.
+    // Only right after the person did something here: a program must not
+    // replace the clipboard behind their back.
+    let touched = 0;
+    const onTouch = () => (touched = Date.now());
+    const osc = term.parser.registerOscHandler(52, (data) => {
+      const text = osc52(data);
+      if (text && Date.now() - touched < 3000) void copyText(text).then((ok) => ok && setCopied(true));
+      return true;
+    });
+    // Before xterm.js sees them: a pasted or dropped file.
+    const onPaste = (e: ClipboardEvent) => {
+      const files = filesIn(e.clipboardData);
+      if (!files.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void attachRef.current(files);
+    };
+    const onDrag = (e: DragEvent) => {
+      if (readOnly || !e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      setOver(e.type === "dragover");
+      if (e.type === "drop") void attachRef.current(filesIn(e.dataTransfer, true));
+    };
+    el.addEventListener("paste", onPaste, true);
+    for (const t of ["dragover", "dragleave", "drop"] as const) el.addEventListener(t, onDrag);
+    for (const t of ["pointerdown", "pointerup", "keydown"] as const) el.addEventListener(t, onTouch, true);
     const refit = () => {
       try {
         fit.fit();
@@ -701,8 +776,8 @@ function TerminalView({
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o));
     };
     const sendData = (d: string | Uint8Array) => {
-      if (ws?.readyState === WebSocket.OPEN)
-        ws.send(typeof d === "string" ? enc.encode(d) : (d as Uint8Array<ArrayBuffer>));
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      for (const f of frames(typeof d === "string" ? enc.encode(d) : d)) ws.send(f as Uint8Array<ArrayBuffer>);
     };
     const wm = new Watermark(
       () => sendCtl({ t: "pause" }),
@@ -784,6 +859,11 @@ function TerminalView({
         sendData(d);
         term.focus();
       },
+      // As one block: the shell or the CLI does not run it line by line.
+      paste: (d) => {
+        term.paste(d);
+        term.focus();
+      },
       focus: () => term.focus(),
     };
 
@@ -795,17 +875,27 @@ function TerminalView({
       clearTimeout(resizeTimer);
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVisible);
+      el.removeEventListener("paste", onPaste, true);
+      for (const t of ["dragover", "dragleave", "drop"] as const) el.removeEventListener(t, onDrag);
+      for (const t of ["pointerdown", "pointerup", "keydown"] as const) el.removeEventListener(t, onTouch, true);
+      osc.dispose();
       ws?.close(1000);
       term.dispose();
     };
   }, [session.id, shell, termFontSize, readOnly]);
 
   const paste = () => {
-    navigator.clipboard
-      .readText()
-      .then((t) => io.current.send(t))
-      .catch(() => io.current.focus());
+    void readClipboard().then((c) => {
+      if (c?.files.length) void attach(c.files);
+      else if (c?.text) io.current.paste(c.text);
+      else {
+        if (!c)
+          onError(`This browser does not let a button read the clipboard. Press ${mac ? "Cmd" : "Ctrl"}+V instead.`);
+        io.current.focus();
+      }
+    });
   };
+  const pick = () => void pickFiles().then((f) => attach(f));
 
   return (
     <>
@@ -823,8 +913,40 @@ function TerminalView({
               {conn === "connecting" ? "Attaching…" : conn === "reconnecting" ? "Reconnecting…" : "Terminal closed"}
             </span>
           </div>
+        ) : copied || sending ? (
+          <div className="pointer-events-none absolute inset-x-0 top-2 flex justify-center" role="status">
+            <span className="pop px-3 py-1 text-[12px] text-[var(--t2)]">
+              {sending ? "Sending the file to the session…" : "Copied"}
+            </span>
+          </div>
         ) : null}
+        {over ? <div className="drop-hint">Drop to attach</div> : null}
       </div>
+      {readOnly || touch ? null : (
+        <div className="hidden h-8 shrink-0 items-center gap-1 border-t border-[var(--line)] bg-[var(--panel)] px-2 md:flex">
+          <button
+            type="button"
+            className="btn ghost sm"
+            title="Ctrl+V also works, with text, screenshots and files"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={paste}
+          >
+            <Icon name="paste" size={13} /> Paste
+          </button>
+          <button
+            type="button"
+            className="btn ghost sm"
+            title="Attach a file. It stays in the session for an hour, outside your project."
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={pick}
+          >
+            <Icon name="upload" size={13} /> Attach
+          </button>
+          <span className="trunc ml-1 text-[11px] text-[var(--t4)]">
+            Select to copy · paste or drop text, screenshots and files
+          </span>
+        </div>
+      )}
       <div className={cn("pb-safe bg-[var(--panel)]", !touch && "md:hidden", readOnly && "hidden")}>
         <KeyBar
           ctrl={ctrl}
@@ -835,6 +957,7 @@ function TerminalView({
           }}
           onKey={(b) => io.current.send(b)}
           onPaste={paste}
+          onAttach={pick}
         />
       </div>
     </>
@@ -845,7 +968,7 @@ function TerminalView({
 export function MachineShell({ session, onError }: { session: Session; onError: (m: string) => void }) {
   const [, setTerm] = useState<TermState>({ cols: 0, rows: 0, conn: "connecting" });
   return session.status === "running" ? (
-    <TerminalView key={session.id} session={session} onState={setTerm} onStep={() => {}} />
+    <TerminalView key={session.id} session={session} onState={setTerm} onStep={() => {}} onError={onError} />
   ) : (
     <NotRunning session={session} onError={onError} />
   );

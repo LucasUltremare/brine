@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +49,9 @@ const TurnTimeout = 30 * time.Minute
 
 // MaxRunning bounds the turns running at once, across conversations.
 const MaxRunning = 3
+
+// MaxFiles bounds the files attached to one message.
+const MaxFiles = 10
 
 // Service runs the chat.
 type Service struct {
@@ -145,10 +149,24 @@ type Sent struct {
 }
 
 // Send adds the person's message and starts Brine's reply. threadID "" starts
-// a new conversation on cli ("" picks a connected one).
-func (s *Service) Send(ctx context.Context, threadID, cli, text string) (Sent, error) {
+// a new conversation on cli ("" picks a connected one). files are paths in
+// Brine's machine (session.AddFile); they are removed once Brine answered.
+func (s *Service) Send(ctx context.Context, threadID, cli, text string, files ...string) (Sent, error) {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if len(files) > MaxFiles {
+		return Sent{}, fmt.Errorf("%w: at most %d files per message", session.ErrBadRequest, MaxFiles)
+	}
+	parts := []store.ChatPart{}
+	if text != "" {
+		parts = append(parts, store.ChatPart{Type: "text", Text: text})
+	}
+	for _, f := range files {
+		if !session.ValidFile(f) {
+			return Sent{}, fmt.Errorf("%w: not an attached file", session.ErrBadRequest)
+		}
+		parts = append(parts, store.ChatPart{Type: "file", Name: path.Base(f)})
+	}
+	if len(parts) == 0 {
 		return Sent{}, fmt.Errorf("%w: write a message", session.ErrBadRequest)
 	}
 	if len(text) > 32<<10 {
@@ -160,6 +178,9 @@ func (s *Service) Send(ctx context.Context, threadID, cli, text string) (Sent, e
 		c, err := s.M.ChatCLI(ctx, cli)
 		if err != nil {
 			return Sent{}, err
+		}
+		if text == "" {
+			text = path.Base(files[0]) // the conversation's title, and what Brine reads
 		}
 		t = store.ChatThread{ID: newID(), Title: title(text), CLI: c, CreatedAt: now, UpdatedAt: now}
 	} else {
@@ -198,7 +219,7 @@ func (s *Service) Send(ctx context.Context, threadID, cli, text string) (Sent, e
 			return fail(err)
 		}
 	}
-	user := store.ChatMessage{ID: newID(), ThreadID: t.ID, Role: "user", Parts: []store.ChatPart{{Type: "text", Text: text}}, CreatedAt: now}
+	user := store.ChatMessage{ID: newID(), ThreadID: t.ID, Role: "user", Parts: parts, CreatedAt: now}
 	if err := s.St.PutChatMessage(ctx, user); err != nil {
 		return fail(err)
 	}
@@ -212,7 +233,7 @@ func (s *Service) Send(ctx context.Context, threadID, cli, text string) (Sent, e
 	tu.msg = reply
 	s.mu.Unlock()
 	s.publish(t.ID)
-	go s.turn(tctx, t, tu, text)
+	go s.turn(tctx, t, tu, text, files)
 	return Sent{Thread: t, User: user, Assistant: reply}, nil
 }
 
@@ -238,10 +259,10 @@ func (s *Service) update(tu *turn, b *builder) {
 	s.mu.Unlock()
 }
 
-func (s *Service) turn(ctx context.Context, t store.ChatThread, tu *turn, text string) {
+func (s *Service) turn(ctx context.Context, t store.ChatThread, tu *turn, text string, files []string) {
 	defer tu.cancel()
 	b := &builder{}
-	err := s.runTurn(ctx, t, tu, text, b)
+	err := s.runTurn(ctx, t, tu, text, files, b)
 
 	s.mu.Lock()
 	stopped := tu.stopped
@@ -284,7 +305,7 @@ func (s *Service) turn(ctx context.Context, t store.ChatThread, tu *turn, text s
 	s.publish(t.ID)
 }
 
-func (s *Service) runTurn(ctx context.Context, t store.ChatThread, tu *turn, text string, b *builder) error {
+func (s *Service) runTurn(ctx context.Context, t store.ChatThread, tu *turn, text string, files []string, b *builder) error {
 	x, err := s.M.BrineMachine(ctx)
 	if err != nil {
 		return fmt.Errorf("starting Brine's machine: %w", err)
@@ -303,6 +324,9 @@ func (s *Service) runTurn(ctx context.Context, t store.ChatThread, tu *turn, tex
 			resume = t.CLISession
 		}
 		argv = append(argv, "--resume", resume)
+	}
+	for _, f := range files {
+		argv = append(argv, "--file", f)
 	}
 	bin, args, envv, err := ec.ExecCommand(x.ContainerName, argv)
 	if err != nil {

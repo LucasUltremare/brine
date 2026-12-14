@@ -111,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/projects/{id}/update", s.updateProject)
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.auditedFunc("delete_session", s.sessionTarget, s.deleteSession, "mode", "purge"))
 	mux.HandleFunc("GET /api/v1/sessions/{id}/term", s.terminal)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/files", s.addSessionFile)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/shells", s.listShells)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/shells", s.openShell)
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}/shells/{shell}", s.closeShell)
@@ -143,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/agent/ask", s.askBrine)
 	mux.HandleFunc("GET /api/v1/chat", s.getChat)
 	mux.HandleFunc("POST /api/v1/chat", s.postChat)
+	mux.HandleFunc("POST /api/v1/chat/files", s.addChatFile)
 	mux.HandleFunc("POST /api/v1/chat/machine", s.chatMachine)
 	mux.HandleFunc("GET /api/v1/chat/{id}", s.getChatThread)
 	mux.HandleFunc("GET /api/v1/chat/{id}/live", s.chatLive)
@@ -191,7 +193,11 @@ func (s *Server) Handler() http.Handler {
 
 func limitBody(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		limit := int64(64 << 10)
+		if isUpload(r) {
+			limit = session.MaxFile
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		h.ServeHTTP(w, r)
 	})
 }

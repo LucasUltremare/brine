@@ -5,6 +5,18 @@ version is listed as unreleased.
 
 ## Unreleased
 
+- **Copy and paste work in the terminal.** Ctrl+V pastes, a selection is copied, and code
+  with several lines goes in as one block instead of running line by line. Long text no
+  longer closes the connection. There are Paste and Attach buttons, and tmux's own menu no
+  longer opens on a right click.
+- **Attach screenshots and files**, by pasting, dropping or picking them: in Brine's chat and
+  in any session's terminal. They are temporary and stay on the computer running Brine until
+  the CLI sends them to its model: the chat removes them once it has answered, a session
+  after an hour. Brine can hand an attached file to a session. Gemini CLI cannot see images
+  in the chat yet.
+- **Connecting your own CLI to Brine (MCP) takes one command**: `brine mcp add`. There is no
+  token to copy any more, and another computer can connect over SSH. Connections made the old
+  way go on working.
 - **Update works when the project's folder has commits of its own.** Before, it said to merge
   by hand. Now Brine shows them and offers **Keep both** or **Use the remote's**; when the
   remote already has the same changes, it sorts that out by itself. A backup branch always

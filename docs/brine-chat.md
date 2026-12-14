@@ -57,6 +57,29 @@ UI  GET /api/v1/chat/T/live: NDJSON, each line the whole reply so far, then {"do
 - **Other devices** get a `chat.changed` event and follow the live reply with the same
   endpoint. View-only devices can read but not send.
 
+## Attached files
+
+Paste a screenshot, drop files on the message box or use its **+** (10 files a message,
+20 MB each).
+
+1. `POST /api/v1/chat/files?name=…` puts each file in `/tmp/brine-files/<random>/` in
+   Brine's machine, inside the container and outside every project.
+2. The message names the paths in `files`, and `brine-launch chat --file` hands them over:
+   images and PDFs inside the message for Claude Code, images with `--image` for Codex, and
+   text files as text for all three. Gemini CLI does not take images in an unattended run
+   (0.73), so Brine is told it cannot see the picture instead of guessing.
+3. The files are removed when the turn ends, however it ends. One that was never sent goes
+   after an hour. The conversation keeps only the file's name. The CLI keeps its own
+   history, as it does with text, and the model's provider gets the file, as it does with
+   any message.
+
+`give_file` is the MCP tool that copies an attached file into a session, so Brine can pass a
+screenshot on. Only Brine's own chat may use it.
+
+In a **session's terminal** the same happens with `POST /api/v1/sessions/{id}/files`, and the
+path is typed for you: Claude Code turns the path of an image into the image. Brine cannot
+know when the CLI has read it, so those files stay for an hour, or until the session stops.
+
 ## UI
 
 - `/brine` (new chat), `/brine/c/<id>` (a conversation), `/brine/shell`.

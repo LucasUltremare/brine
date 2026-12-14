@@ -105,6 +105,13 @@ function createWindow(p) {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   win.webContents.setUserAgent(`${win.webContents.getUserAgent()} BrineDesktop/${app.getVersion()}`);
+  // Electron has no right-click menu of its own.
+  win.webContents.on("context-menu", (_e, p) => {
+    const items = [];
+    if (p.selectionText) items.push({ role: "copy" });
+    if (p.isEditable) items.push({ role: "cut" }, { role: "paste" }, { role: "selectAll" });
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
+  });
   // The window shows only the local Brine; any other link goes to the browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isBrineURL(url, origin)) show(new URL(url).pathname);

@@ -10,8 +10,9 @@ func TestReadChatInput(t *testing.T) {
 	if err != nil || sec["CLAUDE_CODE_OAUTH_TOKEN"] != "x" || sec["BRINE_MCP_TOKEN"] != "y" || msg != "hello\n---\nworld" {
 		t.Fatalf("%v %q %v", sec, msg, err)
 	}
-	if _, _, err := readChatInput(strings.NewReader("---\n  \n")); err == nil {
-		t.Fatal("empty message accepted")
+	// Only files: no text.
+	if _, msg, err := readChatInput(strings.NewReader("---\n  \n")); err != nil || msg != "" {
+		t.Fatalf("no text: %q %v", msg, err)
 	}
 	if _, _, err := readChatInput(strings.NewReader("hello")); err == nil {
 		t.Fatal("missing separator accepted")

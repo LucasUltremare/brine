@@ -55,6 +55,9 @@ func (f *fake) Exec(_ context.Context, name string, argv []string, o env.ExecOpt
 	if len(argv) > 1 && argv[1] == "capture" {
 		return execx.Result{Stdout: []byte("line1\nline2\n> ready\n")}, nil
 	}
+	if argv[0] == "cat" {
+		return execx.Result{Stdout: []byte("PIXELS")}, nil
+	}
 	if len(argv) > 3 && argv[0] == "sh" && argv[3] == "brine-checkpoint" {
 		return execx.Result{Stdout: []byte(strings.Repeat("c", 40) + " " + strings.Repeat("d", 40) + "\n")}, nil
 	}
@@ -278,7 +281,7 @@ func TestMCP(t *testing.T) {
 		t.Fatalf("unknown method: %v", unk)
 	}
 	_, list := rpc(t, r, ext, "tools/list", nil)
-	if n := len(list["result"].(map[string]any)["tools"].([]any)); n != 16 {
+	if n := len(list["result"].(map[string]any)["tools"].([]any)); n != 17 {
 		t.Fatalf("tools: %d", n)
 	}
 
@@ -364,6 +367,18 @@ func TestMCP(t *testing.T) {
 	}
 	if c, ok := r.tok.Check(ctx, at); !ok || c.Actor != "agent:ask-brine-shell" {
 		t.Fatalf("agent caller %+v", c)
+	}
+	// A file attached to the chat goes to a session, for Brine's own chat only.
+	r.m.SetTakenOver(ctx, "w1", false)
+	file := map[string]any{"session": "w1", "file": session.FilesDir + "/0123abcd/shot.png"}
+	if text, isErr := callTool(t, r, at, "give_file", file); isErr || !session.ValidFile(text) || !strings.HasSuffix(text, "/shot.png") {
+		t.Fatalf("give_file: %s", text)
+	}
+	if text, isErr := callTool(t, r, ext, "give_file", file); !isErr {
+		t.Fatalf("give_file from outside: %s", text)
+	}
+	if text, isErr := callTool(t, r, at, "give_file", map[string]any{"session": "w1", "file": "/home/brine/.claude.json"}); !isErr {
+		t.Fatalf("give_file of something else: %s", text)
 	}
 	// forged agent tokens fail
 	if _, ok := r.tok.Check(ctx, "brine_agent_"+ag.ID+"_0000000000000000000000000000000000000000"); ok {

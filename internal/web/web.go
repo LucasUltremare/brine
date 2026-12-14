@@ -63,7 +63,7 @@ func setCSP(w http.ResponseWriter, r *http.Request) {
 		"default-src 'self'",
 		"script-src 'self'",
 		"style-src 'self' 'unsafe-inline'", // xterm.js sets inline styles
-		"img-src 'self' data:",
+		"img-src 'self' data: blob:",       // blob: previews of files being attached
 		"font-src 'self' data:",
 		"connect-src 'self' ws://" + host + " wss://" + host,
 		"manifest-src 'self'",

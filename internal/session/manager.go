@@ -76,6 +76,8 @@ type Manager struct {
 	// machineOK is the Brine machine container already checked against the
 	// current agent settings (see BrineMachine).
 	machineOK sync.Map
+	// machineMu: one caller at a time creates or starts it.
+	machineMu sync.Mutex
 
 	takeMu sync.Mutex
 	taken  map[string]bool

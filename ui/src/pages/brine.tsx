@@ -22,6 +22,7 @@ import {
   type ChatPart,
   type ChatThread,
 } from "../lib/chat";
+import { addChatFile, filesIn, pickFiles } from "../lib/files";
 import { dock, useDock } from "../lib/brine-dock";
 import { useFeed } from "../lib/feed";
 import { parseMarkdown, type Block, type Inline } from "../lib/markdown";
@@ -305,6 +306,7 @@ export function ChatView({
   const readOnly = useReadOnly();
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
   const [pick, setPick] = useState<ChatCLI | "">("");
   const cli: ChatCLI | "" = chat.thread?.cli ?? (pick || ov?.default || "");
   const connected = ov?.clis.filter((c) => c.connected) ?? [];
@@ -323,14 +325,16 @@ export function ChatView({
   };
 
   const submit = useCallback(
-    async (text: string) => {
+    async (text: string, attached: File[] = []) => {
       text = text.trim();
-      if (!text || sending || chat.running || readOnly) return;
+      if ((!text && !attached.length) || sending || chat.running || readOnly) return;
       setSending(true);
       stick.current = true;
       try {
-        const r = await chatApi.send(text, threadId ?? undefined, threadId ? undefined : cli || undefined);
+        const paths = await Promise.all(attached.map(addChatFile));
+        const r = await chatApi.send(text, threadId ?? undefined, threadId ? undefined : cli || undefined, paths);
         setDraft("");
+        setFiles([]);
         if (!threadId) {
           primeThread(r.thread, [r.user, r.assistant]);
           onThread(r.thread.id);
@@ -404,7 +408,9 @@ export function ChatView({
       <Composer
         value={draft}
         onChange={setDraft}
-        onSend={() => void submit(draft)}
+        onSend={() => void submit(draft, files)}
+        files={files}
+        onFiles={setFiles}
         onStop={stop}
         running={chat.running}
         sending={sending}
@@ -483,9 +489,19 @@ function Welcome({
 
 function UserBubble({ m }: { m: ChatMessage }) {
   const text = m.parts.map((p) => p.text ?? "").join("");
+  const files = m.parts.filter((p) => p.type === "file");
   return (
-    <div className="flex justify-end">
-      <div className="chat-user">{text}</div>
+    <div className="flex flex-col items-end gap-1.5">
+      {files.length ? (
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {files.map((f, i) => (
+            <span key={i} className="file-chip">
+              <Icon name="file" size={13} /> <span className="trunc">{f.name}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {text ? <div className="chat-user">{text}</div> : null}
     </div>
   );
 }
@@ -541,6 +557,7 @@ const TOOL_WORDS: Record<string, [doing: string, done: string]> = {
   host_info: ["Looking at this computer", "Looked at this computer"],
   create_session: ["Starting a session", "Started a session"],
   send_input: ["Sending instructions", "Sent instructions"],
+  give_file: ["Handing over a file", "Handed over a file"],
   read_output: ["Reading a session's screen", "Read a session's screen"],
   wait_for_session: ["Waiting for a session", "Waited for a session"],
   stop_session: ["Stopping a session", "Stopped a session"],
@@ -722,6 +739,25 @@ function Markdown({ src, caret }: { src: string; caret?: boolean }) {
   return <div className="chat-md">{blocks.map((b, i) => renderBlock(b, i, i === blocks.length - 1 ? c : null))}</div>;
 }
 
+function AttachedFile({ file, onRemove }: { file: File; onRemove: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file.type.startsWith("image/")) return;
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  return (
+    <li className="file-chip">
+      {url ? <img src={url} alt="" /> : <Icon name="file" size={13} />}
+      <span className="trunc">{file.name}</span>
+      <button type="button" aria-label={`Remove ${file.name}`} onClick={onRemove}>
+        <Icon name="x" size={12} />
+      </button>
+    </li>
+  );
+}
+
 function Composer({
   value,
   onChange,
@@ -734,6 +770,8 @@ function Composer({
   fixedCLI,
   clis,
   onPickCLI,
+  files,
+  onFiles,
   narrow,
 }: {
   value: string;
@@ -747,8 +785,14 @@ function Composer({
   fixedCLI: boolean;
   clis: ChatOverview["clis"];
   onPickCLI: (c: ChatCLI) => void;
+  files: File[];
+  onFiles: (f: File[]) => void;
   narrow?: boolean;
 }) {
+  const [over, setOver] = useState(false);
+  const add = (more: File[]) => {
+    if (more.length && !readOnly) onFiles([...files, ...more].slice(0, 10));
+  };
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -759,18 +803,45 @@ function Composer({
   useEffect(() => {
     if (!touch) ref.current?.focus();
   }, []);
-  const canSend = !!value.trim() && !running && !sending && !readOnly;
+  const canSend = (!!value.trim() || files.length > 0) && !running && !sending && !readOnly;
   return (
     <div className={cn("pb-safe shrink-0 px-3 pt-1", !narrow && "lg:px-6")}>
       <form
-        className={cn("composer mx-auto max-w-[760px]", running && "busy")}
+        className={cn("composer relative mx-auto max-w-[760px]", running && "busy")}
+        onDragOver={(e) => {
+          if (readOnly || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          const more = filesIn(e.dataTransfer, true);
+          setOver(false);
+          if (!more.length) return;
+          e.preventDefault();
+          add(more);
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           if (canSend) onSend();
         }}
       >
+        {over ? <div className="drop-hint">Drop to attach</div> : null}
+        {files.length ? (
+          <ul className="flex flex-wrap gap-1.5 px-3 pt-3">
+            {files.map((f, i) => (
+              <AttachedFile key={i} file={f} onRemove={() => onFiles(files.filter((_, j) => j !== i))} />
+            ))}
+          </ul>
+        ) : null}
         <textarea
           ref={ref}
+          onPaste={(e) => {
+            const more = filesIn(e.clipboardData);
+            if (!more.length) return;
+            e.preventDefault();
+            add(more);
+          }}
           rows={1}
           value={value}
           disabled={readOnly}
@@ -785,6 +856,16 @@ function Composer({
           aria-label="Message Brine"
         />
         <div className="flex items-center gap-2 px-2 pb-2">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Attach files"
+            title="Attach files. You can also paste a screenshot. Brine removes them once it has answered."
+            disabled={readOnly || sending}
+            onClick={() => void pickFiles().then(add)}
+          >
+            <Icon name="plus" size={16} />
+          </button>
           {fixedCLI || clis.filter((c) => c.connected).length < 2 ? (
             cli ? (
               <span className="via">

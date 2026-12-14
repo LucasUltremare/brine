@@ -12,6 +12,7 @@ import (
 
 	"github.com/LucasUltremare/brine/internal/env"
 	"github.com/LucasUltremare/brine/internal/execx"
+	"github.com/LucasUltremare/brine/internal/session"
 	"github.com/LucasUltremare/brine/internal/store"
 )
 
@@ -310,5 +311,30 @@ func TestStopAndFailure(t *testing.T) {
 	}
 	if list, _ := s.St.ChatThreads(ctx, 10); len(list) != 0 {
 		t.Fatalf("threads %+v", list)
+	}
+}
+
+func TestSendFiles(t *testing.T) {
+	var args []string
+	run := func(_ context.Context, _ string, a, _ []string, _ io.Reader) (io.ReadCloser, func() (string, error), error) {
+		args = a
+		return io.NopCloser(strings.NewReader(`{"type":"result","subtype":"success","result":"Hello"}` + "\n")), func() (string, error) { return "", nil }, nil
+	}
+	s, _ := newService(t, run)
+	ctx := context.Background()
+	f := session.FilesDir + "/0123abcd/shot.png"
+	sent, err := s.Send(ctx, "", "", " ", f)
+	if err != nil || sent.Thread.Title != "shot.png" || len(sent.User.Parts) != 1 || sent.User.Parts[0] != (store.ChatPart{Type: "file", Name: "shot.png"}) {
+		t.Fatalf("%+v %v", sent, err)
+	}
+	waitIdle(t, s, sent.Thread.ID)
+	if a := strings.Join(args, " "); !strings.HasSuffix(a, "--file "+f) {
+		t.Fatalf("args %s", a)
+	}
+	if _, err := s.Send(ctx, "", "", "x", "/etc/passwd"); !errors.Is(err, session.ErrBadRequest) {
+		t.Fatalf("a path that was never attached: %v", err)
+	}
+	if _, err := s.Send(ctx, "", "", " "); err == nil {
+		t.Fatal("nothing to send accepted")
 	}
 }

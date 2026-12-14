@@ -75,12 +75,14 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 		Thread string `json:"thread"`
 		CLI    string `json:"cli"`
 		Text   string `json:"text"`
+		// Files are paths POST /api/v1/chat/files answered.
+		Files []string `json:"files"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, err)
 		return
 	}
-	sent, err := s.Chat.Send(r.Context(), req.Thread, req.CLI, req.Text)
+	sent, err := s.Chat.Send(r.Context(), req.Thread, req.CLI, req.Text, req.Files...)
 	if err != nil {
 		writeErr(w, err)
 		return

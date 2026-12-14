@@ -118,6 +118,8 @@ func (o *Orchestrator) Tools() []Tool {
 				"keys":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "tmux key names: Enter, Escape, Tab, Up, Down, Left, Right, BSpace, Space, C-c, single letters or digits"},
 				"step":    step,
 			}, "session"), run: o.sendInput},
+		{Name: "give_file", Description: "Copy a file the user attached to this chat into a running session, before you answer (it is removed then). Returns its path there: mention that path in send_input. It stays in the session for an hour, outside the project's files.",
+			InputSchema: obj(map[string]any{"session": sess, "file": str("The attached file's path, as given in the message")}, "session", "file"), run: o.giveFile},
 		{Name: "wait_for_session", Description: "Wait until the session's CLI is done with its turn or needs the user (or the timeout passes). Returns the state and the last lines of the screen.",
 			InputSchema: obj(map[string]any{"session": sess, "timeout_seconds": num("Default 50, max 120. If it is still working, call again")}, "session"),
 			Annotations: readOnly, run: o.waitFor},
@@ -545,6 +547,31 @@ func (o *Orchestrator) readOutput(ctx context.Context, c Caller, args json.RawMe
 		return "", err
 	}
 	return lastLines(scr, min(a.Lines, 200)), nil
+}
+
+// giveFile copies a file attached to Brine's chat into a session.
+func (o *Orchestrator) giveFile(ctx context.Context, c Caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Session string `json:"session"`
+		File    string `json:"file"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	if c.Self == "" {
+		return "", errors.New("only files attached to Brine's own chat can be given")
+	}
+	x, err := o.target(ctx, c, a.Session)
+	if err != nil {
+		return "", err
+	}
+	if o.M.TakenOver(x.ID) {
+		return "", session.ErrTakenOver
+	}
+	r := Request{Action: "give_file", Target: x.Name, Risk: RiskAct, Args: a, Summary: fmt.Sprintf("Give %s the file %s", x.Name, a.File)}
+	return o.gated(ctx, c, r, func(string, *store.AuditEntry) (string, error) {
+		return o.M.CopyFile(ctx, c.Self, a.File, x.ID)
+	})
 }
 
 func (o *Orchestrator) sendInput(ctx context.Context, c Caller, args json.RawMessage) (string, error) {

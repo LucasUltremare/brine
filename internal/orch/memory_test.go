@@ -21,7 +21,7 @@ import (
 
 // tools02 is the 0.2 tool list: with memory off it must not change.
 var tools02 = []string{"list_projects", "list_sessions", "session_status", "summarize_sessions", "host_info", "create_session",
-	"read_output", "send_input", "wait_for_session", "stop_session", "trash_session", "publish_branch", "host_exec",
+	"read_output", "send_input", "give_file", "wait_for_session", "stop_session", "trash_session", "publish_branch", "host_exec",
 	"get_plan", "set_plan", "update_step"}
 
 func toolNames(o *Orchestrator) []string {

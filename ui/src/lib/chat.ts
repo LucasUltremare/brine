@@ -8,7 +8,8 @@ import type { Session } from "./sessions";
 export type ChatCLI = "claude" | "codex" | "gemini";
 
 export interface ChatPart {
-  type: "text" | "tool";
+  /** file: something the person attached; only its name is kept. */
+  type: "text" | "tool" | "file";
   text?: string;
   id?: string;
   name?: string;
@@ -61,11 +62,12 @@ export const chatApi = {
       "GET",
       `/api/v1/chat/${encodeURIComponent(id)}`,
     ),
-  send: (text: string, thread?: string, cli?: ChatCLI) =>
+  send: (text: string, thread?: string, cli?: ChatCLI, files: string[] = []) =>
     send<{ thread: ChatThread; user: ChatMessage; assistant: ChatMessage }>("POST", "/api/v1/chat", {
       text,
       ...(thread ? { thread } : {}),
       ...(cli ? { cli } : {}),
+      ...(files.length ? { files } : {}),
     }),
   stop: (id: string) => send<{ ok: boolean }>("POST", `/api/v1/chat/${encodeURIComponent(id)}/stop`),
   remove: (id: string) => send<{ ok: boolean }>("DELETE", `/api/v1/chat/${encodeURIComponent(id)}`),

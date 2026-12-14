@@ -189,6 +189,8 @@ func (m *Manager) BrineMachine(ctx context.Context) (store.Session, error) {
 	if !m.AgentEnabled() {
 		return store.Session{}, fmt.Errorf("%w: the MCP endpoint is off (brine up --mcp-listen)", ErrConflict)
 	}
+	m.machineMu.Lock()
+	defer m.machineMu.Unlock()
 	p, err := m.EnsureAgentProject(ctx)
 	if err != nil {
 		return store.Session{}, err

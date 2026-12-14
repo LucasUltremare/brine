@@ -327,7 +327,7 @@ body {
     gap: 2px;
     height: 36px;
     padding: 0 8px;
-    overflow-x: auto;
+    overflow: auto hidden;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
   }
@@ -2063,6 +2063,39 @@ body {
 }
 .composer textarea::placeholder {
   color: var(--t4);
+}
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgb(var(--ink) / 0.05);
+  color: var(--t2);
+  font-size: 12px;
+}
+.file-chip img {
+  width: 22px;
+  height: 22px;
+  margin-left: -4px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.drop-hint {
+  position: absolute;
+  inset: 6px;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed rgb(var(--ink) / 0.4);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--t1);
+  font-size: 13px;
+  pointer-events: none;
 }
 .composer .via {
   position: relative;

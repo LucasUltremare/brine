@@ -1,5 +1,5 @@
 import { EXTRA_KEYS } from "../lib/keys";
-import { PasteIcon } from "./icons";
+import { Icon, PasteIcon } from "./icons";
 
 /** The phone key bar: keys the on-screen keyboard lacks. Buttons never take focus from the terminal. */
 export function KeyBar({
@@ -7,11 +7,13 @@ export function KeyBar({
   onCtrl,
   onKey,
   onPaste,
+  onAttach,
 }: {
   ctrl: boolean;
   onCtrl: () => void;
   onKey: (bytes: string) => void;
   onPaste: () => void;
+  onAttach: () => void;
 }) {
   return (
     <div
@@ -40,6 +42,15 @@ export function KeyBar({
         onClick={onPaste}
       >
         <PasteIcon width={16} height={16} />
+      </button>
+      <button
+        type="button"
+        className="keycap"
+        aria-label="Attach a photo or file"
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={onAttach}
+      >
+        <Icon name="upload" size={16} />
       </button>
     </div>
   );

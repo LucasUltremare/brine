@@ -169,6 +169,8 @@ type ExecOpts struct {
 	Stdin   io.Reader
 	Timeout time.Duration
 	Workdir string
+	// MaxBytes caps each output stream (0: 1 MiB).
+	MaxBytes int
 }
 
 // Backend is the isolation runtime.

@@ -21,7 +21,7 @@ import (
 // daemon renders as a chat. Every conversation has its own folder under
 // chatRoot, so each CLI keeps (and resumes) its own history there.
 //
-//	brine-launch chat --cli NAME --thread UUID [--resume [ID]]
+//	brine-launch chat --cli NAME --thread UUID [--resume [ID]] [--file PATH]...
 //	    stdin: KEY=VALUE secret lines, a line "---", then the message
 //	brine-launch chat-stop --thread UUID
 
@@ -47,6 +47,8 @@ person in Brine's chat window, not in a terminal.
   brine tools: list and create sessions, read their screens, send them
   instructions, wait for them, stop them, publish their branches, look at
   this computer. Coding is the sessions' job; you plan, dispatch and report.
+- The person may attach files. When a session needs one, call give_file before
+  you answer, then tell the session the path it returned.
 - Before a change (starting, stopping, sending input, publishing), say in one
   line what you are about to do. Brine may ask the person to approve it; if a
   tool says it is waiting for approval, tell them and wait.
@@ -75,9 +77,6 @@ func readChatInput(r io.Reader) (map[string]string, string, error) {
 		return nil, "", err
 	}
 	text := strings.TrimSpace(string(msg))
-	if text == "" {
-		return nil, "", errors.New("empty message")
-	}
 	return secrets, text, nil
 }
 
@@ -136,15 +135,21 @@ func chatCmd(args []string) error {
 	cli := fs.String("cli", "", "claude | codex | gemini")
 	thread := fs.String("thread", "", "conversation id (UUID)")
 	resume := fs.String("resume", "", "continue the conversation (Codex: its thread id)")
+	var files fileList
+	fs.Var(&files, "file", "a file attached to the message (repeatable); removed when the turn ends")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if !threadRe.MatchString(*thread) {
 		return errors.New("bad --thread")
 	}
+	defer files.remove()
 	secrets, text, err := readChatInput(os.Stdin)
 	if err != nil {
 		return err
+	}
+	if text == "" && len(files) == 0 {
+		return errors.New("empty message")
 	}
 	argv, err := chatArgv(*cli, *thread, *resume, os.Getenv("BRINE_MCP_URL"))
 	if err != nil {
@@ -154,6 +159,11 @@ func chatCmd(args []string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	in, err := buildInput(*cli, text, files)
+	if err != nil {
+		return err
+	}
+	argv = addArgs(*cli, argv, in.args)
 	// The persona also lives where each CLI reads project instructions, for
 	// the CLIs that have no system-prompt flag.
 	for _, f := range []string{"AGENTS.md", "GEMINI.md"} {
@@ -185,7 +195,7 @@ func chatCmd(args []string) error {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = env
-	cmd.Stdin = strings.NewReader(text)
+	cmd.Stdin = strings.NewReader(in.stdin)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // chat-stop ends the whole group
@@ -197,6 +207,7 @@ func chatCmd(args []string) error {
 	_ = os.Remove(chatPIDFile(*thread))
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
+		files.remove() // os.Exit skips the deferred one
 		os.Exit(ee.ExitCode())
 	}
 	return err
