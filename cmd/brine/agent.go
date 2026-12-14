@@ -24,50 +24,6 @@ func askCmd(args []string) error {
 	return attachCmd([]string{x.Name})
 }
 
-func mcpCmd(args []string) error {
-	sub := "config"
-	if len(args) > 0 {
-		sub = args[0]
-	}
-	var r struct {
-		Token string `json:"token"`
-		URL   string `json:"url"`
-	}
-	method := "GET"
-	switch sub {
-	case "token", "config":
-	case "rotate":
-		method = "POST"
-	default:
-		return errors.New("usage: brine mcp [config | token | rotate]")
-	}
-	if err := newClient().do(method, "/api/v1/mcp/token", nil, &r); err != nil {
-		return err
-	}
-	if r.URL == "" {
-		return errors.New("the MCP endpoint is off (start the daemon without --mcp-listen off)")
-	}
-	switch sub {
-	case "token":
-		fmt.Println(r.Token)
-	case "rotate":
-		fmt.Fprintln(os.Stderr, "New token issued; orchestrators using the old one must be reconnected (brine mcp config).")
-	case "config":
-		fmt.Printf(`Brine MCP endpoint: %s
-
-Connect an orchestrator on this computer (the token stays out of your shell history):
-
-  Claude Code:  claude mcp add --transport http brine %s --header "Authorization: Bearer $(brine mcp token)"
-  Codex:        export BRINE_MCP_TOKEN=$(brine mcp token)
-                codex mcp add brine --url %s --bearer-token-env-var BRINE_MCP_TOKEN
-  Gemini CLI:   gemini mcp add --transport http brine %s --header "Authorization: Bearer $(brine mcp token)"
-
-What the orchestrator may do without asking depends on the autonomy mode (brine autonomy).
-`, r.URL, r.URL, r.URL, r.URL)
-	}
-	return nil
-}
-
 func autonomyCmd(args []string) error {
 	c := newClient()
 	var info struct {

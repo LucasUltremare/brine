@@ -107,7 +107,7 @@ Sessions:
 
 Brine agent and orchestrators:
   brine ask [--cli claude|codex|gemini]   talk to the Brine agent (it drives sessions for you)
-  brine mcp [config | token | rotate]     connect your own orchestrator to Brine's MCP endpoint
+  brine mcp add [claude | codex | gemini] let your own CLI drive Brine (brine mcp: from another computer)
   brine autonomy [ask | assist | autopilot]
   brine approvals [ls | all | approve ID | deny ID]
   brine audit                what orchestrators and you did

@@ -1,6 +1,7 @@
 import { cn } from "../brand";
+import { copyText } from "../lib/clipboard";
 import { useCallback, useEffect, useState } from "react";
-import { ACTION_LABEL, useAgentInfo, usePendingApprovals } from "../lib/agent";
+import { ACTION_LABEL, mcpOverSSH, useAgentInfo, usePendingApprovals } from "../lib/agent";
 import { ACCESS, brineRunning, ruleFor, ruleSummary, stepLimit } from "../lib/agent-rules";
 import { api, type AgentInfo, type Approval, type AuditEntry, type Autonomy, type ProjectRule } from "../lib/api";
 import { dock } from "../lib/brine-dock";
@@ -39,11 +40,40 @@ const HARD_LIMITS = [
   "Deleting a session for good, reading your tokens and keys: not possible for agents",
 ];
 
+const REMOTE = [
+  { id: "claude", name: "Claude Code" },
+  { id: "codex", name: "Codex" },
+  { id: "gemini", name: "Gemini CLI" },
+] as const;
+
+/** A command to run in a terminal, with a button to copy it. */
+function Command({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mt-2 flex items-start gap-2">
+      <pre className="code min-w-0 flex-1 break-all whitespace-pre-wrap">{text}</pre>
+      <button
+        type="button"
+        className="btn sm"
+        onClick={() =>
+          void copyText(text).then((ok) => {
+            setCopied(ok);
+            setTimeout(() => setCopied(false), 1500);
+          })
+        }
+      >
+        <Icon name={copied ? "check" : "copy"} size={13} /> {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
 /** Settings → Brine agent. */
 export function AgentPanel({ onError }: { onError: (m: string) => void }) {
   const { info, set } = useAgentInfo();
   const { projects } = useFeed();
   const [busy, setBusy] = useState(false);
+  const [cli, setCLI] = useState<(typeof REMOTE)[number]["id"]>("claude");
   const ask = useAskBrine();
 
   const setMode = (m: Autonomy) => {
@@ -55,7 +85,6 @@ export function AgentPanel({ onError }: { onError: (m: string) => void }) {
       .finally(() => setBusy(false));
   };
   const own = projects.filter((p) => p.name !== AGENT_PROJECT);
-  const url = info?.mcp_url ?? "http://127.0.0.1:7434/mcp";
 
   return (
     <>
@@ -161,12 +190,24 @@ export function AgentPanel({ onError }: { onError: (m: string) => void }) {
         <h3 className="h3 mb-2 mt-2">Your own orchestrator</h3>
         <div className="card p-4">
           <p className="sub text-[12.5px]">
-            Any MCP client on this computer can drive Brine with the same rules. In a terminal here:
+            Let your own Claude Code, Codex or Gemini CLI drive Brine, with the same rules. Run one line, then start the
+            CLI again.
           </p>
-          <pre className="code mt-2.5">{`claude mcp add --transport http brine ${url} \\
-  --header "Authorization: Bearer $(brine mcp token)"`}</pre>
-          <p className="sub mt-2.5 text-[12px]">
-            <code>brine mcp</code> prints the same for Codex and Gemini CLI. The token never appears in this page.
+          <p className="h3 mt-4 text-[13px]">On the computer running Brine</p>
+          <Command text="brine mcp add" />
+          <p className="sub mt-1.5 text-[12px]">Connects every one of the three that is installed there.</p>
+          <p className="h3 mt-4 text-[13px]">On another computer</p>
+          <div className="seg mt-2" role="group" aria-label="CLI">
+            {REMOTE.map((c) => (
+              <button key={c.id} type="button" aria-pressed={cli === c.id} onClick={() => setCLI(c.id)}>
+                {c.name}
+              </button>
+            ))}
+          </div>
+          <Command text={mcpOverSSH(cli, info?.program)} />
+          <p className="sub mt-1.5 text-[12px]">
+            Change <code>you@server</code> to how you reach that computer with SSH. It needs an SSH key, since there is
+            nobody to type a password. There is no token to copy.
           </p>
         </div>
       </section>

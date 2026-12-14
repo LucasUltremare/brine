@@ -117,8 +117,13 @@ go run ./cmd/brine session ls --stats
 go run ./cmd/brine bench --project my-repo -n 20
 go run ./cmd/brine ui --open                          # sign in to the web UI on this machine
 go run ./cmd/brine ask                                # the Brine agent, in this terminal
-go run ./cmd/brine mcp                                # connect your own orchestrator (MCP)
+go run ./cmd/brine mcp add                            # let your own Claude Code, Codex or Gemini CLI drive Brine
 ```
+
+`brine mcp add` registers `brine mcp stdio` with the CLIs installed on this computer. That
+command speaks MCP on stdin and stdout and gets the token from the daemon, so there is none to
+copy. From another computer, run it over SSH: `claude mcp add --scope user brine ssh you@server
+/path/to/brine mcp stdio` (**Settings → Brine agent** shows the line with the right path).
 
 The MCP endpoint listens on `127.0.0.1:7434` (`--mcp-listen`, `off` disables). The Brine
 agent's container reaches it at `host.docker.internal` (Docker, Colima, OrbStack) or

@@ -89,6 +89,7 @@ export function useDigest(): { digest: Digest | null; reload: () => void } {
 export const ACTION_LABEL: Record<string, string> = {
   create_session: "Start session",
   send_input: "Type into session",
+  give_file: "Give a file to session",
   stop_session: "Stop session",
   trash_session: "Trash session",
   publish_branch: "Publish branch",
@@ -111,3 +112,9 @@ export const ACTION_LABEL: Record<string, string> = {
   clear_plan: "Clear plan",
   undo: "Undo answer",
 };
+
+/** The line that lets a CLI on another computer drive this Brine, over SSH. */
+export function mcpOverSSH(cli: "claude" | "codex" | "gemini", program = "brine"): string {
+  const run = `ssh you@server ${program} mcp stdio`;
+  return cli === "codex" ? `codex mcp add brine -- ${run}` : `${cli} mcp add --scope user brine ${run}`;
+}
