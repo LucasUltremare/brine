@@ -21,8 +21,8 @@ describe("match", () => {
     expect(match("/settings/memory")).toEqual({ name: "settings", tab: "memory" });
     expect(match("/settings/remotes")).toEqual({ name: "settings", tab: "remotes" });
     expect(match("/settings/nope")).toEqual({ name: "settings", tab: "accounts" });
-    // The Saltbe account tab has no menu entry unless configured, but its
-    // page is where the sign-in comes back to.
+    // The Saltbe account tab has no menu entry when the account is off, but
+    // its page is where the sign-in comes back to.
     expect(match("/settings/account")).toEqual({ name: "settings", tab: "account" });
     expect(match("/brine")).toEqual({ name: "brine", tab: "chat", thread: null });
     expect(match("/brine/shell")).toEqual({ name: "brine", tab: "shell", thread: null });

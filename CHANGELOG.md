@@ -3,7 +3,15 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
-## 0.2.0 (2026-12-14)
+## Unreleased
+
+- **Sign in with Saltbe** is offered in every install (Settings → Saltbe account), using
+  `https://auth.saltbe.com`. It stays optional, and Brine does not contact Saltbe until you
+  sign in. `BRINE_SALTBE_URL=off` removes the option.
+- Fixed: the sign-in did not ask for `offline_access`, so the service gave no refresh token
+  and the account could not be renewed after the first few minutes.
+
+## 0.3.0 (2026-12-14)
 
 Highlights:
 

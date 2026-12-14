@@ -448,18 +448,19 @@ func up(args []string) error {
 	repoWatch := &watch.Watcher{St: st, Log: log, Publish: func(typ string, d any) { hub.Publish(typ, d) }}
 	go repoWatch.Run(ctx, 30*time.Second)
 
-	if u := os.Getenv("BRINE_SALTBE_URL"); u != "" && u != "off" {
-		if err := saltbe.ValidIssuer(u); err != nil {
+	saltbeIssuer := saltbe.IssuerOr(os.Getenv("BRINE_SALTBE_URL"))
+	if saltbeIssuer != "off" {
+		if err := saltbe.ValidIssuer(saltbeIssuer); err != nil {
 			log.Warn("the Saltbe account stays off", "err", err)
 		}
 	}
 	apiSrv := &api.Server{M: m, Hub: hub, Info: info, Version: version, Image: *image, Listen: *listen, Log: log,
 		Auth: auth, VaultWhere: vlt.Where, DataDir: data, Accounts: accts,
 		Orch: orchestrator, Tokens: tokens, MCPURL: mcpURL, Push: push,
-		// The Saltbe account is off unless BRINE_SALTBE_URL names Saltbe's auth
-		// service (the OpenID Connect issuer). BRINE_SALTBE_CLIENT_ID overrides
-		// Brine's public client id.
-		Saltbe: &saltbe.Account{Issuer: os.Getenv("BRINE_SALTBE_URL"), ClientID: os.Getenv("BRINE_SALTBE_CLIENT_ID"),
+		// The optional Saltbe account. BRINE_SALTBE_URL names another auth
+		// service (the OpenID Connect issuer), or "off" for no account at all.
+		// BRINE_SALTBE_CLIENT_ID overrides Brine's public client id.
+		Saltbe: &saltbe.Account{Issuer: saltbeIssuer, ClientID: os.Getenv("BRINE_SALTBE_CLIENT_ID"),
 			Secrets: vlt, Settings: st, Log: log},
 		Chat:   &chat.Service{St: st, M: m, Hub: hub, Log: log},
 		GitHub: githubRepos,

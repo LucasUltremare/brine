@@ -52,8 +52,8 @@ export const SETTINGS_TABS: SettingsTab[] = [
   "storage",
   "theme",
   "updates",
-  // "account" (the Saltbe account) is not listed: Settings shows it only
-  // when this Brine has a Saltbe auth service configured (BRINE_SALTBE_URL).
+  // "account" (the Saltbe account) is not listed: Settings adds it unless
+  // the account is turned off (BRINE_SALTBE_URL=off).
 ];
 
 function settingsTab(b: string | undefined): SettingsTab {

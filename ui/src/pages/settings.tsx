@@ -104,7 +104,7 @@ export function SettingsPage({
   onError: (m: string) => void;
 }) {
   const update = useUpdate();
-  // The Saltbe account tab is listed only when this Brine has one configured.
+  // The Saltbe account tab is listed unless the account is turned off (BRINE_SALTBE_URL=off).
   const [saltbe, setSaltbe] = useState(false);
   useEffect(() => {
     api

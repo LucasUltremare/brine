@@ -147,9 +147,12 @@ The desktop app (window plus menu bar icon) is in [desktop/](desktop).
 `BRINE_DATA_DIR` moves all state (database, socket, session clones). `BRINE_RUNTIME`
 forces `podman` or `docker`, and `BRINE_IMAGE` sets the session image.
 
-The Saltbe account is optional and off by default. `BRINE_SALTBE_URL` turns it on: it is
-the OpenID Connect issuer of Saltbe's auth service, written exactly as the service names
-itself. It must use https; plain http is accepted only on `127.0.0.1`, `::1` or `localhost`
+The Saltbe account is optional: everything on your computer works without one, and Brine
+does not contact Saltbe until you choose **Sign in with Saltbe** in Settings → Saltbe
+account. The auth service is a separate, hosted service (`https://auth.saltbe.com`); this
+repository has only the client. `BRINE_SALTBE_URL=off` removes the option, and another value
+points Brine at another OpenID Connect issuer, written exactly as the service names itself.
+It must use https; plain http is accepted only on `127.0.0.1`, `::1` or `localhost`
 (local development), with a warning in the log. Brine reads the endpoints from its
 `/.well-known/openid-configuration`, and every endpoint (authorization, token, userinfo,
 revocation and JWKS) must be on the issuer's host, with no exception.

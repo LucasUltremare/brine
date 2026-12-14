@@ -41,6 +41,19 @@ import (
 // does not set another one. A client id is not a secret.
 const DefaultClientID = "brine"
 
+// DefaultIssuer is Saltbe's public auth service: every Brine offers the
+// (optional) account. Nothing is sent to it until the person signs in.
+const DefaultIssuer = "https://auth.saltbe.com"
+
+// IssuerOr is the issuer to use for a BRINE_SALTBE_URL value: Saltbe's own
+// service when it is empty. "off" stays "off" (no account).
+func IssuerOr(v string) string {
+	if v == "" {
+		return DefaultIssuer
+	}
+	return v
+}
+
 // CallbackPath is the path of the loopback redirect.
 const CallbackPath = "/callback"
 
@@ -86,8 +99,8 @@ var (
 
 // Account signs in and out. Safe for concurrent use.
 type Account struct {
-	// Issuer is Saltbe's auth service (BRINE_SALTBE_URL). Empty or "off": no
-	// account; this is the default.
+	// Issuer is the auth service (see IssuerOr for BRINE_SALTBE_URL). Empty
+	// or "off": no account.
 	Issuer string
 	// ClientID is Brine's public client id (BRINE_SALTBE_CLIENT_ID); empty
 	// means DefaultClientID.
@@ -262,7 +275,9 @@ func (a *Account) Begin(ctx context.Context, back string, done func(Profile, err
 	q.Set("response_type", "code")
 	q.Set("client_id", a.clientID())
 	q.Set("redirect_uri", redirect)
-	q.Set("scope", "openid email profile")
+	// offline_access: the service gives a refresh token only when asked, and
+	// its access tokens last minutes.
+	q.Set("scope", "openid email profile offline_access")
 	q.Set("state", state)
 	q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(sum[:]))
 	q.Set("code_challenge_method", "S256")

@@ -33,7 +33,7 @@ func TestSignInWithLoopbackRedirect(t *testing.T) {
 	u, _ := url.Parse(link)
 	q := u.Query()
 	if u.Path != "/authorize" || q.Get("code_challenge_method") != "S256" || q.Get("client_id") != testClient ||
-		q.Get("state") == "" || q.Get("code_challenge") == "" || !strings.Contains(q.Get("scope"), "openid") {
+		q.Get("state") == "" || q.Get("code_challenge") == "" || q.Get("scope") != "openid email profile offline_access" {
 		t.Fatalf("authorize link: %s", link)
 	}
 	ru, _ := url.Parse(q.Get("redirect_uri"))
@@ -418,7 +418,21 @@ func TestDiscoveryIsChecked(t *testing.T) {
 	}
 }
 
-func TestOffByDefault(t *testing.T) {
+func TestIssuerOr(t *testing.T) {
+	for in, want := range map[string]string{"": DefaultIssuer, "off": "off", "http://127.0.0.1:9000": "http://127.0.0.1:9000"} {
+		if got := IssuerOr(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+	if !(&Account{Issuer: IssuerOr("")}).Enabled() {
+		t.Error("a plain install must offer the Saltbe account")
+	}
+	if (&Account{Issuer: IssuerOr("off")}).Enabled() {
+		t.Error("off must turn the account off")
+	}
+}
+
+func TestOffWithoutAValidIssuer(t *testing.T) {
 	for _, iss := range []string{"", "off", "http://auth.example.test", "https://auth.example.test/path", "ftp://x"} {
 		a := &Account{Issuer: iss}
 		if a.Enabled() {
