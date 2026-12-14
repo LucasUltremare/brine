@@ -33,6 +33,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -107,6 +108,7 @@ type Account struct {
 	httpc    *http.Client
 	roots    *x509.CertPool // tests: trust a test server's certificate
 	timeout  time.Duration  // tests: shorter than defaultTimeout
+	stateTTL time.Duration  // tests: shorter than stateTTL
 
 	mu      sync.Mutex
 	pending map[string]*pending
@@ -216,7 +218,15 @@ func (a *Account) Begin(ctx context.Context, back string, done func(Profile, err
 	host := ln.Addr().String()
 	redirect := "http://" + host + CallbackPath
 	state, verifier := random(24), random(48)
-	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: a.callback(host, state, back, done)}
+	srv := &http.Server{
+		Handler:           a.callback(host, state, back, done),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		// Long enough for the code exchange, the key set and userinfo.
+		WriteTimeout:   4 * defaultTimeout,
+		IdleTimeout:    5 * time.Second,
+		MaxHeaderBytes: 16 << 10,
+	}
 	var once sync.Once
 	var timer *time.Timer
 	stop := func() {
@@ -236,7 +246,11 @@ func (a *Account) Begin(ctx context.Context, back string, done func(Profile, err
 		a.pending = map[string]*pending{}
 	}
 	a.pending[state] = &pending{verifier: verifier, redirect: redirect, stop: stop}
-	timer = time.AfterFunc(stateTTL, func() {
+	ttl := a.stateTTL
+	if ttl <= 0 {
+		ttl = stateTTL
+	}
+	timer = time.AfterFunc(ttl, func() {
 		a.take(state)
 		stop()
 	})
@@ -272,6 +286,7 @@ func (a *Account) take(state string) (*pending, bool) {
 
 // callback serves the loopback redirect of one sign-in.
 func (a *Account) callback(host, state, back string, done func(Profile, error)) http.Handler {
+	var used atomic.Bool
 	finish := func(w http.ResponseWriter, r *http.Request, p Profile, err error) {
 		if done != nil {
 			done(p, err)
@@ -296,6 +311,12 @@ func (a *Account) callback(host, state, back string, done func(Profile, error)) 
 		// A wrong state is ignored: it cannot end the real sign-in.
 		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
 			http.Error(w, "This is not the sign-in Brine is waiting for. Start again from Brine.", http.StatusBadRequest)
+			return
+		}
+		// One valid callback, no more: a second one (a replay, or a double
+		// load while the first is still exchanging the code) is turned away.
+		if !used.CompareAndSwap(false, true) {
+			http.Error(w, "This sign-in was already used. Start again from Brine.", http.StatusBadRequest)
 			return
 		}
 		if q.Get("error") != "" {
