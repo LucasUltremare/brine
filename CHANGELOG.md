@@ -46,6 +46,22 @@ Design: [docs/tasks-design.md](docs/tasks-design.md).
 - Merge branches, push to main and release with one approval. New commits are scanned
   with gitleaks before any push.
 
+### Saltbe account sign-in
+
+- Signing in to the (optional) Saltbe account uses OpenID Connect Discovery: Brine reads
+  the endpoints from `<BRINE_SALTBE_URL>/.well-known/openid-configuration` instead of
+  fixed paths. Google or GitHub is chosen on the service's own sign-in page.
+- The browser comes back to a one-shot listener on `127.0.0.1` with a port the system
+  picks (RFC 8252), instead of `/api/v1/saltbe/callback` on Brine's own port. **Breaking:**
+  that route is gone; the service has to accept loopback redirects on any port.
+- Access tokens are checked against the service's JWKS (ES256 only, known `kid`, `iss`,
+  `aud` equal to the client id, `exp`).
+- Refresh tokens rotate: Brine refreshes one at a time and always keeps the new refresh
+  token. Signing out revokes the token at the service and deletes it here.
+- `BRINE_SALTBE_CLIENT_ID` sets the client id (default `brine`). Tokens saved by an
+  earlier version are refreshed on first use.
+- Settings → Saltbe account appears when `BRINE_SALTBE_URL` is set.
+
 ### Other changes
 
 - Updates work while the Brine repository is private: when GitHub answers 404, a release

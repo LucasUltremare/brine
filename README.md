@@ -147,6 +147,13 @@ The desktop app (window plus menu bar icon) is in [desktop/](desktop).
 `BRINE_DATA_DIR` moves all state (database, socket, session clones). `BRINE_RUNTIME`
 forces `podman` or `docker`, and `BRINE_IMAGE` sets the session image.
 
+The Saltbe account is optional and off by default. `BRINE_SALTBE_URL` turns it on: it is
+the OpenID Connect issuer of Saltbe's auth service (https; http only on a loopback address),
+and Brine reads the endpoints from its `/.well-known/openid-configuration`.
+`BRINE_SALTBE_CLIENT_ID` sets Brine's client id (default `brine`). Brine is a public client:
+no client secret, authorization code with PKCE (S256) and a redirect to a one-shot listener
+on `127.0.0.1` (RFC 8252). Tokens stay in the vault; signing out revokes them.
+
 ## Layout
 
 ```
@@ -158,6 +165,7 @@ internal/session   session lifecycle, cap, reconcile, attention states, the Brin
 internal/orch      MCP server, autonomy modes and approvals, audit log, publish to GitHub
 internal/chat      Brine's chat: one headless run of the official CLI per turn, its stream turned into messages
 internal/accounts  CLI and GitHub sign-ins (vault, mounted sign-in folders)
+internal/saltbe    the optional Saltbe account (OpenID Connect client)
 internal/store     SQLite state (pure Go driver)
 internal/api       control API (Unix socket, owner-only) and the web API: auth, terminal and event WebSockets
 internal/term      PTY bridge between a WebSocket and `exec -it … tmux attach`, with flow control
