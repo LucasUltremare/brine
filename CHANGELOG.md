@@ -61,6 +61,15 @@ Design: [docs/tasks-design.md](docs/tasks-design.md).
 - `BRINE_SALTBE_CLIENT_ID` sets the client id (default `brine`). Tokens saved by an
   earlier version are refreshed on first use.
 - Settings → Saltbe account appears when `BRINE_SALTBE_URL` is set.
+- The connection to the auth service is locked down: https only (plain http only on
+  `127.0.0.1`, `::1` or `localhost`, with a warning), TLS 1.2 or later with certificate and
+  hostname checks that cannot be turned off, no redirects followed, a 20 s timeout and a
+  64 KiB limit on every answer. **Breaking:** the issuer in the discovery document must be
+  exactly `BRINE_SALTBE_URL` (a trailing slash counts), and every endpoint must be on the
+  issuer's host; `BRINE_SALTBE_ALLOWED_HOSTS` can allow other https hosts for the
+  authorization endpoint and the JWKS only.
+- The loopback listener accepts a single valid callback, then closes; it also closes after
+  ten minutes.
 
 ### Other changes
 
