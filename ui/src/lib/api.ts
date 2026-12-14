@@ -17,6 +17,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The whole answer, for errors that carry more than a message. */
+    readonly body?: unknown,
   ) {
     super(message);
   }
@@ -45,15 +47,16 @@ async function call<T>(method: string, path: string, body?: unknown, timeoutMs?:
   }
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
+    let j: { error?: string } | undefined;
     try {
-      const j = (await res.json()) as { error?: string };
+      j = (await res.json()) as { error?: string };
       if (j.error) msg = j.error;
     } catch {
       /* not JSON */
     }
     if (res.status === 401 && !path.startsWith("/api/v1/pair") && !path.startsWith("/api/v1/auth/local"))
       onUnauthorized();
-    throw new ApiError(msg, res.status);
+    throw new ApiError(msg, res.status, j);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -158,6 +161,18 @@ export interface ProjectUpdate {
   old: string;
   new: string;
   commits: number;
+  /** The branch that keeps what the folder was at, when it had commits of its own. */
+  backup?: string;
+  merged?: boolean;
+}
+
+/** The project's folder and its remote both have commits of their own. */
+export interface Diverged {
+  branch: string;
+  own: number;
+  remote: number;
+  commits: { id: string; subject: string }[];
+  conflicts?: string[];
 }
 
 export interface WatchStatus {
@@ -378,7 +393,8 @@ export const api = {
   renameProject: (p: string, name: string) => call<Project>("PATCH", `/api/v1/projects/${id(p)}`, { name }),
   removeProject: (p: string) => call<void>("DELETE", `/api/v1/projects/${id(p)}`),
   /** Brings the project's folder up to its remote. A big repository takes minutes. */
-  updateProject: (p: string) => call<ProjectUpdate>("POST", `/api/v1/projects/${id(p)}/update`, undefined, 16 * 60_000),
+  updateProject: (p: string, diverged?: "merge" | "remote") =>
+    call<ProjectUpdate>("POST", `/api/v1/projects/${id(p)}/update`, { diverged }, 16 * 60_000),
   addProject: (path: string, name?: string) => call<Project>("POST", "/api/v1/projects", { path, name: name ?? "" }),
   githubRepos: (refresh = false) =>
     call<{ repos: GitHubRepo[] }>("GET", `/api/v1/github/repos${refresh ? "?refresh=1" : ""}`, undefined, 150_000),

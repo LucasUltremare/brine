@@ -33,6 +33,10 @@ type ProjectUpdate struct {
 	New    string `json:"new"`
 	// Commits is how many new commits came in (0: it was up to date).
 	Commits int `json:"commits"`
+	// Backup is the branch that keeps what the folder was at, when it had
+	// commits of its own. Merged: they are in the new code too.
+	Backup string `json:"backup,omitempty"`
+	Merged bool   `json:"merged,omitempty"`
 }
 
 const gitAsGitHub = `remote() { git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' "$@"; }
@@ -147,10 +151,10 @@ func folderGit(ctx context.Context, timeout time.Duration, dir string, args ...s
 var credentialsRe = regexp.MustCompile(`://[^/@\s]+@`)
 
 // UpdateProject brings the branch checked out in a project's folder up to
-// its remote, fast-forward only. A folder with changes that are not
-// committed, or with commits of its own, stays as it is. Sessions already
-// running keep their own copies; new ones start from the new code.
-func (g *GitHubRepos) UpdateProject(ctx context.Context, dir string) (ProjectUpdate, error) {
+// its remote. A folder with changes that are not committed stays as it is;
+// one with commits of its own follows how (see diverged.go). Sessions
+// already running keep their own copies; new ones start from the new code.
+func (g *GitHubRepos) UpdateProject(ctx context.Context, dir, how string) (ProjectUpdate, error) {
 	var u ProjectUpdate
 	no := func(format string, a ...any) (ProjectUpdate, error) {
 		return u, fmt.Errorf("%w: %s", ErrCannotUpdate, fmt.Sprintf(format, a...))
@@ -198,13 +202,14 @@ func (g *GitHubRepos) UpdateProject(ctx context.Context, dir string) (ProjectUpd
 	if _, err := folderGit(ctx, short, dir, "merge-base", "--is-ancestor", head, u.Old); err == nil {
 		return u, nil // up to date, or ahead
 	}
-	if _, err := folderGit(ctx, short, dir, "merge-base", "--is-ancestor", u.Old, head); err != nil {
-		return no("%s in its folder has commits that are not on the remote, and the remote has others; merge them by hand", u.Branch)
-	}
 	if dirty, err := folderGit(ctx, time.Minute, dir, "status", "--porcelain", "--untracked-files=no"); err != nil {
 		return u, err
 	} else if dirty != "" {
 		return no("its folder has changes that are not committed")
+	}
+	if _, err := folderGit(ctx, short, dir, "merge-base", "--is-ancestor", u.Old, head); err != nil {
+		err := g.reconcile(ctx, dir, head, how, &u)
+		return u, err
 	}
 	n, err := folderGit(ctx, short, dir, "rev-list", "--count", u.Old+".."+head)
 	if err != nil {

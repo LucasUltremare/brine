@@ -3,6 +3,14 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- **Update works when the project's folder has commits of its own.** Before, it said to merge
+  by hand. Now Brine shows them and offers **Keep both** or **Use the remote's**; when the
+  remote already has the same changes, it sorts that out by itself. A backup branch always
+  keeps the folder as it was, and a conflict never touches it. In the terminal:
+  `brine project update NAME --merge` or `--use-remote`.
+
 ## 0.3.2 (2026-12-14)
 
 - **Sign in with Saltbe from any device**, for a Brine on a server: Brine shows a short code

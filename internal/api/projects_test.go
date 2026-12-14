@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -51,8 +53,26 @@ func TestUpdateProjectAPI(t *testing.T) {
 	if code, b := call(t, ts, "POST", "/api/v1/projects/demo/update", ""); code != 200 || b["commits"] != float64(1) || b["branch"] != "main" {
 		t.Fatalf("update: %d %v", code, b)
 	}
+	// Commits on both sides: the answer says which, and the next request picks.
+	for dir, name := range map[string]string{folder: "mine", remote: "three"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(dir, "add", name)
+		git(dir, "commit", "-q", "-m", name)
+	}
+	code, b := call(t, ts, "POST", "/api/v1/projects/demo/update", "")
+	if d, _ := b["diverged"].(map[string]any); code != 409 || d["own"] != float64(1) || d["remote"] != float64(1) || !strings.Contains(fmt.Sprint(d["commits"]), "mine") {
+		t.Fatalf("diverged: %d %v", code, b)
+	}
+	if code, b := call(t, ts, "POST", "/api/v1/projects/demo/update", `{"diverged":"force"}`); code != 400 {
+		t.Fatalf("unknown choice: %d %v", code, b)
+	}
+	if code, b := call(t, ts, "POST", "/api/v1/projects/demo/update", `{"diverged":"merge"}`); code != 200 || b["merged"] != true || b["backup"] == nil {
+		t.Fatalf("merge: %d %v", code, b)
+	}
 	git(folder, "remote", "remove", "origin")
-	code, b := call(t, ts, "POST", "/api/v1/projects/p-1/update", "")
+	code, b = call(t, ts, "POST", "/api/v1/projects/p-1/update", "")
 	if msg, _ := b["error"].(string); code != 409 || !strings.Contains(msg, "origin") || strings.Contains(msg, "\n") {
 		t.Fatalf("no origin: %d %v", code, b)
 	}

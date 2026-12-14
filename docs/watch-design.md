@@ -33,8 +33,13 @@ The watcher only tells. `POST /api/v1/projects/{id}/update` (the Update button o
 `brine project update NAME`) brings the branch checked out in the project's folder up to its
 remote (`internal/orch/refresh.go`):
 
-- fast-forward only. A folder with uncommitted changes, or with commits the remote does not
-  have while the remote has others, is left as it is and the answer says why;
+- a folder with uncommitted changes is left as it is, and the answer says why;
+- fast-forward when the folder has no commits of its own. When it has (`diverged.go`), the
+  answer lists them and the person picks: **keep both** (a merge, tried in a worktree of its own,
+  so a conflict never shows up in the folder) or **use the remote's**. When the remote already has
+  every one of those changes as other commits (`git cherry`), Brine takes the remote's by itself.
+  Each time, a branch `brine/backup-<branch>-<time>` keeps what the folder was at, the files move
+  as in a branch switch (git refuses to overwrite files it does not know), and nothing is pushed;
 - the computer's git fetches. When it cannot read a GitHub repository, a container with the
   GitHub sign-in fetches into a repository of its own and hands over a bundle (plain data);
 - running sessions keep their own copies. New ones start from the new code.

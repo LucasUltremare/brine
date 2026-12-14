@@ -92,7 +92,9 @@ Accounts (Claude, Codex, Gemini, Antigravity, GitHub):
 Projects:
   brine project add PATH [--name NAME]
   brine project ls
-  brine project update NAME                 # new commits from its remote (fast-forward only)
+  brine project update NAME [--merge | --use-remote]
+                             new commits from its remote. When its folder has commits of its
+                             own: merge them, or take the remote's (a backup branch keeps yours)
 
 Sessions:
   brine session new --project P --cli claude|codex|gemini|antigravity|shell [--name N] [--ref REF] [--wait]
@@ -719,17 +721,28 @@ func project(args []string) error {
 		}
 		tw.Flush()
 	case "update":
-		if len(args) != 2 {
-			return errors.New("usage: brine project update NAME")
+		how := map[string]string{"--merge": orch.DivergedMerge, "--use-remote": orch.DivergedRemote}
+		if len(args) < 2 || len(args) > 3 || (len(args) == 3 && how[args[2]] == "") {
+			return errors.New("usage: brine project update NAME [--merge | --use-remote]")
+		}
+		req := map[string]string{}
+		if len(args) == 3 {
+			req["diverged"] = how[args[2]]
 		}
 		var u orch.ProjectUpdate
-		if err := c.do("POST", "/api/v1/projects/"+url.PathEscape(args[1])+"/update", nil, &u); err != nil {
+		if err := c.do("POST", "/api/v1/projects/"+url.PathEscape(args[1])+"/update", req, &u); err != nil {
+			if len(args) == 2 && strings.Contains(err.Error(), "only in its folder") {
+				return fmt.Errorf("%w\nadd --merge to keep both, or --use-remote to take the remote's (a backup branch keeps yours)", err)
+			}
 			return err
 		}
 		if u.Commits == 0 {
 			fmt.Printf("%s is up to date (%s)\n", args[1], u.Branch)
 		} else {
 			fmt.Printf("%s: %d new commits on %s (%.7s → %.7s)\n", args[1], u.Commits, u.Branch, u.Old, u.New)
+		}
+		if u.Backup != "" {
+			fmt.Printf("what the folder had before is in the branch %s\n", u.Backup)
 		}
 	default:
 		return fmt.Errorf("unknown project command %q", args[0])

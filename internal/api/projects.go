@@ -3,8 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/LucasUltremare/brine/internal/orch"
@@ -29,9 +32,22 @@ func (s *Server) renameProject(w http.ResponseWriter, r *http.Request) {
 }
 
 // updateProject: POST /api/v1/projects/{id}/update brings the project's
-// folder up to its remote (fast-forward only). 409 says why it could not.
+// folder up to its remote. 409 says why it could not; with "diverged" when
+// the folder has commits of its own, and then {"diverged": "merge"} or
+// {"diverged": "remote"} in the request picks what to do.
 func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 	if !s.needGitHub(w) {
+		return
+	}
+	var req struct {
+		Diverged string `json:"diverged"`
+	}
+	if err := decode(r, &req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, err)
+		return
+	}
+	if !slices.Contains([]string{orch.DivergedAsk, orch.DivergedMerge, orch.DivergedRemote}, req.Diverged) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `diverged is "merge" or "remote"`})
 		return
 	}
 	// A client going away must not stop git halfway.
@@ -42,7 +58,7 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	u, err := s.GitHub.UpdateProject(ctx, p.HostPath)
+	u, err := s.GitHub.UpdateProject(ctx, p.HostPath, req.Diverged)
 	if err != nil {
 		s.auditUser(ctx, who(r), "update_project", p.Name, "", "error")
 		// Either way the message is for the person: say it as it is.
@@ -50,14 +66,19 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, orch.ErrCannotUpdate) || errors.Is(err, orch.ErrNotSignedIn) {
 			code = http.StatusConflict
 		}
-		writeJSON(w, code, map[string]string{"error": err.Error()})
+		out := map[string]any{"error": err.Error()}
+		var d *orch.DivergedError
+		if errors.As(err, &d) {
+			out["diverged"] = d
+		}
+		writeJSON(w, code, out)
 		return
 	}
 	if s.Watch != nil {
 		s.Watch.Updated(p.ID)
 	}
 	s.log("project updated from its remote", "project", p.Name, "commits", u.Commits)
-	s.auditUser(ctx, who(r), "update_project", p.Name, u.Branch+" +"+strconv.Itoa(u.Commits), "ok")
+	s.auditUser(ctx, who(r), "update_project", p.Name, strings.TrimSpace(u.Branch+" +"+strconv.Itoa(u.Commits)+" "+u.Backup), "ok")
 	writeJSON(w, 200, u)
 }
 
