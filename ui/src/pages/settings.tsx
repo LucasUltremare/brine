@@ -104,6 +104,15 @@ export function SettingsPage({
   onError: (m: string) => void;
 }) {
   const update = useUpdate();
+  // The Saltbe account tab is listed only when this Brine has one configured.
+  const [saltbe, setSaltbe] = useState(false);
+  useEffect(() => {
+    api
+      .saltbe()
+      .then((s) => setSaltbe(s.available || s.signed_in))
+      .catch(() => {});
+  }, []);
+  const tabs: SettingsTab[] = saltbe || tab === "account" ? [...SETTINGS_TABS, "account"] : SETTINGS_TABS;
   return (
     <AppShell route={route} onError={onError} title={<PageTitle>Settings</PageTitle>}>
       <div className="flex min-h-full flex-col gap-4 lg:flex-row lg:gap-0 lg:overflow-hidden lg:rounded-[var(--r-xl)] lg:border lg:border-[var(--line)] lg:bg-[var(--panel)] lg:shadow-[var(--edge)]">
@@ -111,7 +120,7 @@ export function SettingsPage({
           aria-label="Settings"
           className="flex gap-1 overflow-x-auto [scrollbar-width:none] lg:w-[196px] lg:shrink-0 lg:flex-col lg:gap-0.5 lg:border-r lg:border-[var(--line)] lg:px-2.5 lg:py-3.5"
         >
-          {SETTINGS_TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t}
               type="button"
@@ -1508,7 +1517,7 @@ function SaltbeTab({ onError }: { onError: (m: string) => void }) {
               <p className="h3">Sign in with Saltbe</p>
               <p className="sub">
                 {me?.owner
-                  ? "Opens Saltbe in this browser (Google sign-in), then comes back here."
+                  ? "Opens Saltbe in this browser, where you choose Google or GitHub, then comes back here."
                   : "Sign in from the computer running Brine."}
               </p>
             </div>

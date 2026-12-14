@@ -52,9 +52,14 @@ export const SETTINGS_TABS: SettingsTab[] = [
   "storage",
   "theme",
   "updates",
-  // "account" (the Saltbe account) stays hidden until Saltbe accounts open:
-  // no menu entry, and /settings/account goes to the first tab.
+  // "account" (the Saltbe account) is not listed: Settings shows it only
+  // when this Brine has a Saltbe auth service configured (BRINE_SALTBE_URL).
 ];
+
+function settingsTab(b: string | undefined): SettingsTab {
+  if (b === "account") return "account";
+  return SETTINGS_TABS.includes(b as SettingsTab) ? (b as SettingsTab) : "accounts";
+}
 
 export type Route =
   | { name: "sessions"; view: View }
@@ -105,7 +110,7 @@ export function match(path: string): Route {
       if (b === "c" && seg[2]) return { name: "brine", tab: "chat", thread: seg[2] };
       return { name: "brine", tab: "chat", thread: null };
     case "settings":
-      return { name: "settings", tab: SETTINGS_TABS.includes(b as SettingsTab) ? (b as SettingsTab) : "accounts" };
+      return { name: "settings", tab: settingsTab(b) };
   }
   return { name: "sessions", view: { kind: "all" } };
 }
