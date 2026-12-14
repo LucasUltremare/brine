@@ -287,6 +287,12 @@ func up(args []string) error {
 		log.Info("reconciled", "stopped", rep.MarkedStopped, "missing", rep.MarkedMissing, "orphans_removed", rep.RemovedOrphans)
 	}
 
+	// Only the images of Brine's own releases: one the user chose or built is
+	// theirs to keep.
+	if cleaner, ok := be.(imageCleaner); ok && *image == defaultImage && strings.Contains(defaultImage, "/") {
+		go removeOldImages(ctx, cleaner, *image, log)
+	}
+
 	go m.WatchAttention(ctx, time.Second)
 	if err := m.WarmUp(ctx); err != nil {
 		log.Warn("preparing spare clones failed", "err", err)
@@ -586,6 +592,30 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = cryptorand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+type imageCleaner interface {
+	RemoveOldImages(ctx context.Context, current string) ([]string, error)
+}
+
+// removeOldImages frees the space of earlier releases' session images: soon
+// after a start (so, after an update) and now and then, for images that a
+// session was still using. The current and the previous version stay.
+func removeOldImages(ctx context.Context, c imageCleaner, image string, log *slog.Logger) {
+	for wait := time.Minute; ; wait = 6 * time.Hour {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		removed, err := c.RemoveOldImages(ctx, image)
+		if len(removed) > 0 {
+			log.Info("removed the session images of earlier versions", "images", removed)
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Warn("removing old session images", "err", err)
+		}
+	}
 }
 
 func envOr(k, d string) string {
