@@ -91,8 +91,13 @@ type Account struct {
 	// ClientID is Brine's public client id (BRINE_SALTBE_CLIENT_ID); empty
 	// means DefaultClientID.
 	ClientID string
-	Secrets  Secrets
-	Settings Settings
+	// AllowedHosts are other https hosts (host or host:port) that may serve
+	// the authorization endpoint and the JWKS (BRINE_SALTBE_ALLOWED_HOSTS).
+	// Endpoints that receive tokens (token, userinfo, revocation) must be on
+	// the issuer's own host, always.
+	AllowedHosts []string
+	Secrets      Secrets
+	Settings     Settings
 	// Log gets warnings (nil: none). Tokens and codes are never logged.
 	Log *slog.Logger
 
@@ -105,6 +110,8 @@ type Account struct {
 
 	mu      sync.Mutex
 	pending map[string]*pending
+
+	warnOnce sync.Once
 
 	metaMu sync.Mutex
 	meta   *metadata
@@ -131,21 +138,21 @@ func (a *Account) Enabled() bool {
 	return a != nil && a.Issuer != "" && a.Issuer != "off" && ValidIssuer(a.Issuer) == nil
 }
 
-// ValidIssuer accepts https URLs, and http only on a loopback host (tests and
-// local development of the auth service).
+// ValidIssuer accepts https URLs, and http only on a loopback host
+// (127.0.0.1, ::1 or localhost: local development of the auth service).
 func ValidIssuer(s string) error {
 	u, err := url.Parse(s)
-	if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+	if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("saltbe: %q is not an issuer URL", s)
 	}
-	if u.Scheme == "https" {
-		return nil
-	}
-	if ip := net.ParseIP(u.Hostname()); u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())) {
+	if u.Scheme == "https" || (u.Scheme == "http" && isLoopbackName(u.Hostname())) {
 		return nil
 	}
 	return fmt.Errorf("saltbe: the issuer must use https")
 }
+
+// isLoopbackName is the only hosts where plain http is allowed.
+func isLoopbackName(h string) bool { return h == "127.0.0.1" || h == "::1" || h == "localhost" }
 
 func (a *Account) base() string { return strings.TrimRight(a.Issuer, "/") }
 
@@ -318,7 +325,12 @@ type stored struct {
 	Expiry  time.Time `json:"expires_at"`
 }
 
+// postForm posts to the token or revocation endpoint. Both get a code or a
+// token in the body, so both must be on the issuer's host.
 func (a *Account) postForm(ctx context.Context, endpoint string, form url.Values, v any) error {
+	if err := a.onIssuer(endpoint); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
@@ -392,6 +404,9 @@ func (a *Account) Finish(ctx context.Context, state, code string) (Profile, erro
 }
 
 func (a *Account) userinfo(ctx context.Context, m *metadata, access string) (Profile, error) {
+	if err := a.onIssuer(m.Userinfo); err != nil {
+		return Profile{}, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.Userinfo, nil)
 	if err != nil {
 		return Profile{}, err

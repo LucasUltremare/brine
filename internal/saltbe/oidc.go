@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -48,19 +47,44 @@ type metadata struct {
 	PKCEMethods   []string `json:"code_challenge_methods_supported"`
 }
 
-// validEndpoint accepts https URLs, and http only on a loopback host.
-func validEndpoint(s string) error {
+// sameOrigin reports whether u has the issuer's scheme and host (and port).
+func sameOrigin(iss, u *url.URL) bool {
+	return u.Scheme == iss.Scheme && strings.EqualFold(u.Host, iss.Host)
+}
+
+// checkEndpoint accepts an endpoint on the issuer's own origin. When
+// elsewhere is true (the authorization endpoint and the JWKS, which never
+// receive a token) it also accepts an https URL on a host in AllowedHosts.
+func (a *Account) checkEndpoint(name, s string, elsewhere bool) error {
+	iss, err := url.Parse(a.Issuer)
+	if err != nil {
+		return err
+	}
 	u, err := url.Parse(s)
-	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
-		return fmt.Errorf("saltbe: %q is not an endpoint URL", s)
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Errorf("saltbe: the %s endpoint %q is not a URL Brine can use", name, s)
 	}
-	if u.Scheme == "https" {
+	if sameOrigin(iss, u) {
 		return nil
 	}
-	if ip := net.ParseIP(u.Hostname()); u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())) {
-		return nil
+	if elsewhere && u.Scheme == "https" {
+		for _, h := range a.AllowedHosts {
+			if h != "" && (strings.EqualFold(h, u.Host) || (u.Port() == "" && strings.EqualFold(h, u.Hostname()))) {
+				return nil
+			}
+		}
 	}
-	return fmt.Errorf("saltbe: %q must use https", s)
+	return fmt.Errorf("saltbe: the %s endpoint %q is not on the issuer's host", name, s)
+}
+
+// onIssuer is checked again right before a token is sent anywhere.
+func (a *Account) onIssuer(endpoint string) error {
+	iss, err1 := url.Parse(a.Issuer)
+	u, err2 := url.Parse(endpoint)
+	if err1 != nil || err2 != nil || !sameOrigin(iss, u) {
+		return errNotOnIssuer
+	}
+	return nil
 }
 
 // discover returns the provider metadata, cached for an hour.
@@ -84,22 +108,37 @@ func (a *Account) discover(ctx context.Context) (*metadata, error) {
 		return nil, fmt.Errorf("saltbe: discovery: %w", err)
 	}
 	// OpenID Connect Discovery 1.0, section 4.3: the issuer in the document
-	// is the one that was asked for.
-	if strings.TrimRight(m.Issuer, "/") != a.base() {
+	// is exactly the one that was asked for (no trailing slash forgiven).
+	if m.Issuer != a.Issuer {
 		return nil, fmt.Errorf("saltbe: discovery names issuer %q, not %q", m.Issuer, a.Issuer)
 	}
-	for _, e := range []string{m.Authorization, m.Token, m.Userinfo, m.JWKS} {
-		if err := validEndpoint(e); err != nil {
+	// Every endpoint stays on the issuer's host, so a tampered document
+	// cannot send codes or tokens somewhere else.
+	for _, e := range []struct {
+		name, url string
+		elsewhere bool
+	}{
+		{"authorization", m.Authorization, true},
+		{"token", m.Token, false},
+		{"userinfo", m.Userinfo, false},
+		{"jwks", m.JWKS, true},
+	} {
+		if err := a.checkEndpoint(e.name, e.url, e.elsewhere); err != nil {
 			return nil, err
 		}
 	}
 	if m.Revocation != "" {
-		if err := validEndpoint(m.Revocation); err != nil {
+		if err := a.checkEndpoint("revocation", m.Revocation, false); err != nil {
 			return nil, err
 		}
 	}
 	if len(m.PKCEMethods) > 0 && !slices.Contains(m.PKCEMethods, "S256") {
 		return nil, errors.New("saltbe: the service does not support PKCE with S256")
+	}
+	if strings.HasPrefix(a.Issuer, "http:") && a.Log != nil {
+		a.warnOnce.Do(func() {
+			a.Log.Warn("saltbe: the auth service is reached over plain http; this is only for local development", "issuer", a.Issuer)
+		})
 	}
 	a.meta, a.metaAt = &m, a.clock()
 	return a.meta, nil
