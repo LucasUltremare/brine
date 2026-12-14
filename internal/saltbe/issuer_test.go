@@ -77,26 +77,6 @@ func TestEndpointsStayOnTheIssuersHost(t *testing.T) {
 			}
 		}
 	}
-	// Explicitly allowed hosts: only for endpoints that never get a token.
-	for _, key := range keys {
-		f := newFakeAuth(t)
-		f.set(func(f *fakeAuth) {
-			f.meta = func(m map[string]any) { m[key] = "https://keys.example.test/x" }
-		})
-		a := f.account(newMem())
-		a.AllowedHosts = []string{"keys.example.test"}
-		a.meta = nil
-		_, err := a.discover(ctx)
-		receivesTokens := key == "token_endpoint" || key == "userinfo_endpoint" || key == "revocation_endpoint"
-		if receivesTokens != (err != nil) {
-			t.Errorf("%s on an allowed host: %v", key, err)
-		}
-		a.AllowedHosts = []string{"https://keys.example.test"} // not a host: matches nothing
-		a.meta = nil
-		if _, err := a.discover(ctx); err == nil {
-			t.Errorf("%s: a URL in the allow list matched", key)
-		}
-	}
 }
 
 func TestTokensAreNeverSentOffTheIssuer(t *testing.T) {

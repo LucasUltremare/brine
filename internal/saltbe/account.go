@@ -92,13 +92,8 @@ type Account struct {
 	// ClientID is Brine's public client id (BRINE_SALTBE_CLIENT_ID); empty
 	// means DefaultClientID.
 	ClientID string
-	// AllowedHosts are other https hosts (host or host:port) that may serve
-	// the authorization endpoint and the JWKS (BRINE_SALTBE_ALLOWED_HOSTS).
-	// Endpoints that receive tokens (token, userinfo, revocation) must be on
-	// the issuer's own host, always.
-	AllowedHosts []string
-	Secrets      Secrets
-	Settings     Settings
+	Secrets  Secrets
+	Settings Settings
 	// Log gets warnings (nil: none). Tokens and codes are never logged.
 	Log *slog.Logger
 

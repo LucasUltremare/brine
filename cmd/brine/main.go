@@ -458,11 +458,9 @@ func up(args []string) error {
 		Orch: orchestrator, Tokens: tokens, MCPURL: mcpURL, Push: push,
 		// The Saltbe account is off unless BRINE_SALTBE_URL names Saltbe's auth
 		// service (the OpenID Connect issuer). BRINE_SALTBE_CLIENT_ID overrides
-		// Brine's public client id; BRINE_SALTBE_ALLOWED_HOSTS lists other
-		// https hosts allowed for the authorization endpoint and the JWKS.
+		// Brine's public client id.
 		Saltbe: &saltbe.Account{Issuer: os.Getenv("BRINE_SALTBE_URL"), ClientID: os.Getenv("BRINE_SALTBE_CLIENT_ID"),
-			AllowedHosts: strings.FieldsFunc(os.Getenv("BRINE_SALTBE_ALLOWED_HOSTS"), func(r rune) bool { return r == ',' || r == ' ' }),
-			Secrets:      vlt, Settings: st, Log: log},
+			Secrets: vlt, Settings: st, Log: log},
 		Chat:   &chat.Service{St: st, M: m, Hub: hub, Log: log},
 		GitHub: githubRepos,
 		Tasks:  scheduler,

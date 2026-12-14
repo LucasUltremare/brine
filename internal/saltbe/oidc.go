@@ -52,10 +52,10 @@ func sameOrigin(iss, u *url.URL) bool {
 	return u.Scheme == iss.Scheme && strings.EqualFold(u.Host, iss.Host)
 }
 
-// checkEndpoint accepts an endpoint on the issuer's own origin. When
-// elsewhere is true (the authorization endpoint and the JWKS, which never
-// receive a token) it also accepts an https URL on a host in AllowedHosts.
-func (a *Account) checkEndpoint(name, s string, elsewhere bool) error {
+// checkEndpoint accepts an endpoint only on the issuer's own origin (scheme,
+// host and port). There is no exception: the JWKS decides which tokens are
+// accepted, and the other endpoints receive codes or tokens.
+func (a *Account) checkEndpoint(name, s string) error {
 	iss, err := url.Parse(a.Issuer)
 	if err != nil {
 		return err
@@ -66,13 +66,6 @@ func (a *Account) checkEndpoint(name, s string, elsewhere bool) error {
 	}
 	if sameOrigin(iss, u) {
 		return nil
-	}
-	if elsewhere && u.Scheme == "https" {
-		for _, h := range a.AllowedHosts {
-			if h != "" && (strings.EqualFold(h, u.Host) || (u.Port() == "" && strings.EqualFold(h, u.Hostname()))) {
-				return nil
-			}
-		}
 	}
 	return fmt.Errorf("saltbe: the %s endpoint %q is not on the issuer's host", name, s)
 }
@@ -114,21 +107,18 @@ func (a *Account) discover(ctx context.Context) (*metadata, error) {
 	}
 	// Every endpoint stays on the issuer's host, so a tampered document
 	// cannot send codes or tokens somewhere else.
-	for _, e := range []struct {
-		name, url string
-		elsewhere bool
-	}{
-		{"authorization", m.Authorization, true},
-		{"token", m.Token, false},
-		{"userinfo", m.Userinfo, false},
-		{"jwks", m.JWKS, true},
+	for _, e := range []struct{ name, url string }{
+		{"authorization", m.Authorization},
+		{"token", m.Token},
+		{"userinfo", m.Userinfo},
+		{"jwks", m.JWKS},
 	} {
-		if err := a.checkEndpoint(e.name, e.url, e.elsewhere); err != nil {
+		if err := a.checkEndpoint(e.name, e.url); err != nil {
 			return nil, err
 		}
 	}
 	if m.Revocation != "" {
-		if err := a.checkEndpoint("revocation", m.Revocation, false); err != nil {
+		if err := a.checkEndpoint("revocation", m.Revocation); err != nil {
 			return nil, err
 		}
 	}

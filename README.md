@@ -151,9 +151,8 @@ The Saltbe account is optional and off by default. `BRINE_SALTBE_URL` turns it o
 the OpenID Connect issuer of Saltbe's auth service, written exactly as the service names
 itself. It must use https; plain http is accepted only on `127.0.0.1`, `::1` or `localhost`
 (local development), with a warning in the log. Brine reads the endpoints from its
-`/.well-known/openid-configuration`, and every endpoint must be on the issuer's host.
-`BRINE_SALTBE_ALLOWED_HOSTS` (comma-separated) lets the authorization endpoint and the JWKS
-live on other https hosts; the endpoints that receive tokens never can.
+`/.well-known/openid-configuration`, and every endpoint (authorization, token, userinfo,
+revocation and JWKS) must be on the issuer's host, with no exception.
 `BRINE_SALTBE_CLIENT_ID` sets Brine's client id (default `brine`). Brine is a public client:
 no client secret, authorization code with PKCE (S256) and a redirect to a one-shot listener
 on `127.0.0.1` (RFC 8252). Connections use TLS 1.2 or later with the normal certificate
