@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install (or update) Brine with one command:
 #
-#   curl -fsSL https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/saltbe-dev/brine/main/scripts/get.sh | sh
 #
 # On Windows, use get.ps1 (it sets up WSL2 and runs this inside Ubuntu).
 #
@@ -17,7 +17,7 @@
 
 set -eu
 
-REPO="LucasUltremare/brine"
+REPO="saltbe-dev/brine"
 
 say() { printf '\n==> %s\n' "$*"; }
 die() {

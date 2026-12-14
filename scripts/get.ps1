@@ -1,6 +1,6 @@
 # Install (or update) Brine on Windows with one command, in PowerShell:
 #
-#   irm https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.ps1 | iex
+#   irm https://raw.githubusercontent.com/saltbe-dev/brine/main/scripts/get.ps1 | iex
 #
 # Brine runs on Linux, so on Windows it runs inside WSL2 (as Podman and Docker
 # do too) and you use it in the Windows browser. This script:
@@ -45,7 +45,7 @@ function Install-Brine {
   # or line break has to survive Windows' argument passing.
   $inner = @'
 set -e
-url=https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.sh
+url=https://raw.githubusercontent.com/saltbe-dev/brine/main/scripts/get.sh
 curl -fsSL $url -o /tmp/brine-get.sh
 sh /tmp/brine-get.sh --install-deps
 '@ -replace "`r", ''

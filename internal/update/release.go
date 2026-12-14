@@ -29,7 +29,7 @@ import (
 // new session image, restart.
 
 // DefaultRepo is where releases come from (BRINE_REPO overrides it).
-const DefaultRepo = "LucasUltremare/brine"
+const DefaultRepo = "saltbe-dev/brine"
 
 var semver = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)$`)
 

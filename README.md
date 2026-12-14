@@ -37,7 +37,7 @@ Linux and macOS, one command. It needs a container runtime: **Podman** (recommen
 and WSL) or, on macOS, Docker Desktop, Colima or OrbStack. Docker Engine on Linux works too.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get-release.sh | sh
+curl -fsSL https://raw.githubusercontent.com/saltbe-dev/brine/main/scripts/get-release.sh | sh
 ```
 
 It downloads the release for your system, checks it against the release's `SHA256SUMS`,
@@ -53,7 +53,7 @@ brine doctor   # what is missing, and how to fix it
 **Windows** runs Brine inside WSL2, and you use it from the Windows browser. In PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.ps1 | iex
+irm https://raw.githubusercontent.com/saltbe-dev/brine/main/scripts/get.ps1 | iex
 ```
 
 It installs WSL with Ubuntu when missing (administrator rights, maybe a restart, then run it
@@ -64,7 +64,7 @@ again) and sets up rootless Podman inside it. Keep projects inside WSL (for exam
 Ubuntu/Debian, Homebrew does on macOS):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/saltbe-dev/brine/main/scripts/get.sh | sh
 ```
 
 **Updates.** Brine checks every 6 hours. **Settings → Updates** shows what changed and

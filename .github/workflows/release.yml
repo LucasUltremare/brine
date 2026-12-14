@@ -75,6 +75,16 @@ jobs:
     needs: [meta, image]
     runs-on: ubuntu-latest
     steps:
+      # A new package on ghcr.io starts private, and then nobody could start a
+      # session. Make it public in the package's settings and run this job again.
+      - name: The image can be pulled without an account
+        run: |
+          image="${{ needs.meta.outputs.image }}"; repo="${image#ghcr.io/}"
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token) || token=""
+          curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
+            -H "Accept: application/vnd.oci.image.index.v1+json" \
+            "https://ghcr.io/v2/$repo/manifests/${{ needs.meta.outputs.version }}" ||
+            { echo "::error::$image is not public"; exit 1; }
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4

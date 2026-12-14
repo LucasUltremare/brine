@@ -2,7 +2,7 @@
 # Install or update Brine from its GitHub release (Linux and macOS): no Go,
 # Node or pnpm needed, nothing is compiled.
 #
-#   curl -fsSL https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get-release.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/saltbe-dev/brine/main/scripts/get-release.sh | sh
 #
 # get.sh is the other installer: it builds from source (and is the one
 # Settings → Updates follows).
@@ -19,7 +19,7 @@
 # sudo and never changes your container runtime's settings.
 set -eu
 
-repo="${BRINE_REPO:-LucasUltremare/brine}"
+repo="${BRINE_REPO:-saltbe-dev/brine}"
 version="${BRINE_VERSION:-}"
 prefix="${BRINE_PREFIX:-$HOME/.local}"
 runtime="${BRINE_RUNTIME:-}"

@@ -5,6 +5,9 @@ version is listed as unreleased.
 
 ## 0.3.3 (2026-12-14)
 
+- Brine's repository moved to [saltbe-dev/brine](https://github.com/saltbe-dev/brine), and the
+  session image to `ghcr.io/saltbe-dev/brine-base`. Earlier versions find this update through
+  GitHub's redirect: there is nothing to change.
 - **Brine in Brazilian Portuguese.** Pick the language on the first setup screen or in
   Settings → Theme and language; it starts with your browser's. It is saved per device. The
   `brine` command, server messages and system notifications stay in English for now.
@@ -146,4 +149,4 @@ Design: [docs/tasks-design.md](docs/tasks-design.md).
 
 ## 0.1.4 and earlier
 
-See the [releases](https://github.com/LucasUltremare/brine/releases).
+See the [releases](https://github.com/saltbe-dev/brine/releases).

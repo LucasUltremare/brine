@@ -25,6 +25,8 @@ func TestOldImages(t *testing.T) {
 		{"other tags and repositories stay", r + "0.3.1", []string{r + "latest", r + "0.3.0-rc1", r + "<none>", "<none>:<none>",
 			"localhost/brine-base:0.0.1", "ghcr.io/other/brine-base:0.0.1", "docker.io/library/node:24.0.0", r + "0.3.0"}, nil},
 		{"listed twice", r + "0.3.1", []string{r + "0.3.0", r + "0.3.0", r + "0.2.0", r + "0.2.0"}, []string{r + "0.2.0"}},
+		{"the old address counts too", releaseImages + ":0.3.3",
+			[]string{releaseImages + ":0.3.3", r + "0.3.2", r + "0.3.1", "ghcr.io/other/brine-base:0.3.1"}, []string{r + "0.3.1"}},
 		{"a source build", "brine-base:dev", []string{r + "0.1.0", r + "0.2.0", "brine-base:dev"}, nil},
 	} {
 		if got := oldImages(c.current, c.local); !slices.Equal(got, c.want) {
