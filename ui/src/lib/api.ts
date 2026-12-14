@@ -226,6 +226,14 @@ export interface SaltbeStatus {
   available: boolean;
   signed_in: boolean;
   profile?: { email: string; name: string; plan: string; signed_in: string };
+  /** A sign-in by code in progress. */
+  device?: SaltbeDevice;
+}
+
+export interface SaltbeDevice {
+  user_code: string;
+  url: string;
+  expires_at: string;
 }
 
 export interface PushKeys {
@@ -488,7 +496,10 @@ export const api = {
   pushUnsubscribe: (endpoint: string) => call<void>("POST", "/api/v1/push/unsubscribe", { endpoint }),
   pushTest: (endpoint: string) => call<void>("POST", "/api/v1/push/test", { endpoint }),
   saltbe: () => call<SaltbeStatus>("GET", "/api/v1/saltbe"),
-  saltbeSignIn: () => call<{ url: string }>("POST", "/api/v1/saltbe/sign-in"),
+  /** A link to open on the computer running Brine, or (elsewhere, or when asked) a code to confirm on Saltbe. */
+  saltbeSignIn: (device = false) =>
+    call<{ url?: string; device?: SaltbeDevice }>("POST", "/api/v1/saltbe/sign-in", { device }),
+  saltbeCancel: () => call<void>("DELETE", "/api/v1/saltbe/sign-in"),
   saltbeSignOut: () => call<void>("POST", "/api/v1/saltbe/sign-out"),
   cloudflareTest: () =>
     call<{ ok: boolean; protected: boolean; detail: string }>("POST", "/api/v1/network/cloudflare/test"),

@@ -158,7 +158,10 @@ It must use https; plain http is accepted only on `127.0.0.1`, `::1` or `localho
 revocation and JWKS) must be on the issuer's host, with no exception.
 `BRINE_SALTBE_CLIENT_ID` sets Brine's client id (default `brine`). Brine is a public client:
 no client secret, authorization code with PKCE (S256) and a redirect to a one-shot listener
-on `127.0.0.1` (RFC 8252). Connections use TLS 1.2 or later with the normal certificate
+on `127.0.0.1` (RFC 8252). When you open Brine from another device (Brine on a server, or
+your phone), it signs in by code instead (RFC 8628): Brine shows a short code, you confirm it
+on Saltbe's page, and Brine picks up the sign-in by itself. View-only devices cannot sign in
+or out. Connections use TLS 1.2 or later with the normal certificate
 checks (there is no setting to turn them off), follow no redirects, time out after 20
 seconds and refuse answers over 64 KiB. Tokens stay in the vault; signing out revokes them.
 

@@ -5,12 +5,19 @@ version is listed as unreleased.
 
 ## Unreleased
 
+- **Sign in with Saltbe from any device**, for a Brine on a server: Brine shows a short code
+  to confirm on Saltbe's page (OAuth 2.0 Device Authorization Grant, RFC 8628). Before, the
+  button only worked in a browser on the computer running Brine. Paired devices that can
+  control Brine can now sign in and out; view-only ones cannot.
 - **Update a project from its remote**: an Update button on each project, or
   `brine project update NAME`. Fast-forward only; a folder with work of its own is never
   changed. New sessions start from the new code.
 - Private GitHub repositories work with the GitHub sign-in connected in Brine, for the
   update and for the new-commit check. Before, the check failed with
   `could not read Username` unless the computer's own git had credentials.
+- Old session images (about 2 GB each) are removed after an update. The current and the
+  previous version stay, and so does any image that a container still uses. Only images of
+  Brine's own releases are touched, never one you built or chose with `BRINE_IMAGE`.
 - Settings → Remotes is gone: the new-commit check is under Notifications, and a project
   with new code says so on its page.
 

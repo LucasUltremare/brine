@@ -44,6 +44,7 @@ type metadata struct {
 	Userinfo      string   `json:"userinfo_endpoint"`
 	JWKS          string   `json:"jwks_uri"`
 	Revocation    string   `json:"revocation_endpoint"`
+	Device        string   `json:"device_authorization_endpoint"`
 	PKCEMethods   []string `json:"code_challenge_methods_supported"`
 }
 
@@ -119,6 +120,11 @@ func (a *Account) discover(ctx context.Context) (*metadata, error) {
 	}
 	if m.Revocation != "" {
 		if err := a.checkEndpoint("revocation", m.Revocation); err != nil {
+			return nil, err
+		}
+	}
+	if m.Device != "" {
+		if err := a.checkEndpoint("device authorization", m.Device); err != nil {
 			return nil, err
 		}
 	}

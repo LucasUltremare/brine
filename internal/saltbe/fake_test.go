@@ -114,6 +114,10 @@ type fakeAuth struct {
 	urls     []string
 	stop     chan struct{}
 
+	// Sign-in by code: the answers to the next polls ("ok" gives tokens).
+	device []string
+	polls  int
+
 	jwksHits     atomic.Int32
 	refreshCalls atomic.Int32
 	inRefresh    atomic.Int32
@@ -138,6 +142,15 @@ func startFakeAuth(t *testing.T, useTLS bool) *fakeAuth {
 	mux.HandleFunc("GET /jwks", f.jwks)
 	mux.HandleFunc("GET /authorize", f.authorize)
 	mux.HandleFunc("POST /token", f.token)
+	mux.HandleFunc("POST /device", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Form.Get("client_id") != testClient || r.Form.Get("scope") != scope {
+			oauthErr(w, "invalid_request")
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"device_code":"dc-secret","user_code":"BCDF-GHJK","verification_uri":"%[1]s/go",
+			"verification_uri_complete":"%[1]s/go?code=BCDF-GHJK","expires_in":600,"interval":5}`, f.srv.URL)
+	})
 	mux.HandleFunc("GET /userinfo", f.userinfo)
 	mux.HandleFunc("POST /revoke", f.revoke)
 	f.srv = httptest.NewUnstartedServer(f.hooks(mux))
@@ -203,6 +216,7 @@ func (f *fakeAuth) discovery(w http.ResponseWriter, _ *http.Request) {
 	m := map[string]any{
 		"issuer": u, "authorization_endpoint": u + "/authorize", "token_endpoint": u + "/token",
 		"userinfo_endpoint": u + "/userinfo", "jwks_uri": u + "/jwks", "revocation_endpoint": u + "/revoke",
+		"device_authorization_endpoint":    u + "/device",
 		"code_challenge_methods_supported": []string{"S256"},
 	}
 	f.mu.Lock()
@@ -314,6 +328,24 @@ func (f *fakeAuth) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(f.issue())
+	case deviceGrant:
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.polls++
+		next := "authorization_pending"
+		if len(f.device) > 0 {
+			next, f.device = f.device[0], f.device[1:]
+		}
+		switch {
+		case r.Form.Get("device_code") != "dc-secret":
+			oauthErr(w, "invalid_grant")
+		case next == "ok":
+			_ = json.NewEncoder(w).Encode(f.issue())
+		case next == "down":
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		default:
+			oauthErr(w, next)
+		}
 	case "refresh_token":
 		f.refreshCalls.Add(1)
 		n := f.inRefresh.Add(1)

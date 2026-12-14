@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 
@@ -19,6 +21,11 @@ type CloudAccount interface {
 	Enabled() bool
 	Begin(ctx context.Context, back string, done func(saltbe.Profile, error)) (link string, err error)
 	Profile(ctx context.Context) (saltbe.Profile, bool)
+	// BeginDevice signs in by code, from a browser on any computer. Brine
+	// waits for it by itself; Device is the one in progress.
+	BeginDevice(ctx context.Context, done func(saltbe.Profile, error)) (saltbe.DeviceCode, error)
+	Device() (saltbe.DeviceCode, bool)
+	CancelDevice()
 	SignOut(ctx context.Context) error
 }
 
@@ -37,6 +44,9 @@ func (s *Server) getSaltbe(w http.ResponseWriter, r *http.Request) {
 	if p, ok := s.cloud().Profile(r.Context()); ok {
 		out["signed_in"], out["profile"] = true, p
 	}
+	if d, ok := s.cloud().Device(); ok && !IdentityFrom(r.Context()).ReadOnly {
+		out["device"] = d
+	}
 	writeJSON(w, 200, out)
 }
 
@@ -50,28 +60,47 @@ func loopbackHost(r *http.Request) (string, bool) {
 	return r.Host, ip != nil && ip.IsLoopback()
 }
 
+// saltbeSignIn starts a sign-in. On the computer running Brine the answer is
+// the link to open ({"url"}). From any other device that may control Brine, or
+// with {"device": true}, it is a code to confirm on Saltbe ({"device"}): the
+// browser could not come back to Brine's loopback address.
 func (s *Server) saltbeSignIn(w http.ResponseWriter, r *http.Request) {
-	if !IdentityFrom(r.Context()).Owner {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "sign in to Saltbe from the computer running Brine"})
+	var req struct {
+		Device bool `json:"device"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, errors.Join(session.ErrBadRequest, err))
+		return
+	}
+	done := func(p saltbe.Profile, err error) {
+		switch {
+		case errors.Is(err, saltbe.ErrCancelled), errors.Is(err, saltbe.ErrExpired):
+		case err != nil:
+			s.log("saltbe sign-in failed", "err", err)
+		default:
+			s.log("signed in to Saltbe", "plan", p.Plan)
+		}
+		if s.Hub != nil {
+			s.Hub.Publish("saltbe.changed", map[string]any{"signed_in": err == nil})
+		}
+	}
+	if req.Device || !IdentityFrom(r.Context()).Owner {
+		d, err := s.cloud().BeginDevice(r.Context(), done)
+		if err != nil {
+			writeErr(w, errors.Join(session.ErrBadRequest, err))
+			return
+		}
+		if s.Hub != nil {
+			s.Hub.Publish("saltbe.changed", map[string]any{"signed_in": false})
+		}
+		writeJSON(w, 200, map[string]any{"device": d})
 		return
 	}
 	host, ok := loopbackHost(r)
 	if !ok {
 		host = s.Listen // the Unix socket (brine CLI): use the web address
 	}
-	link, err := s.cloud().Begin(r.Context(), "http://"+host+"/settings/account", func(p saltbe.Profile, err error) {
-		switch {
-		case errors.Is(err, saltbe.ErrCancelled):
-			return
-		case err != nil:
-			s.log("saltbe sign-in failed", "err", err)
-			return
-		}
-		s.log("signed in to Saltbe", "plan", p.Plan)
-		if s.Hub != nil {
-			s.Hub.Publish("saltbe.changed", map[string]any{"signed_in": true})
-		}
-	})
+	link, err := s.cloud().Begin(r.Context(), "http://"+host+"/settings/account", done)
 	if err != nil {
 		writeErr(w, errors.Join(session.ErrBadRequest, err))
 		return
@@ -79,11 +108,14 @@ func (s *Server) saltbeSignIn(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"url": link})
 }
 
+func (s *Server) saltbeCancel(w http.ResponseWriter, _ *http.Request) {
+	s.cloud().CancelDevice()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// saltbeSignOut is for every device that may control Brine, like the sign-in
+// (view-only devices are stopped before they get here).
 func (s *Server) saltbeSignOut(w http.ResponseWriter, r *http.Request) {
-	if !IdentityFrom(r.Context()).Owner {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the computer running Brine can sign out of Saltbe"})
-		return
-	}
 	if err := s.cloud().SignOut(r.Context()); errors.Is(err, saltbe.ErrNotRevoked) {
 		// Signed out here all the same; the tokens are gone from this computer.
 		s.log("saltbe sign-out: the service did not confirm", "err", err)

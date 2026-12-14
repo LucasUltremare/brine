@@ -5,8 +5,9 @@
 // service (no client secret). It finds the endpoints with OpenID Connect
 // Discovery and signs in with the browser: authorization code, PKCE (S256)
 // and state, with the redirect to a one-shot listener on 127.0.0.1 and a
-// port chosen by the system (RFC 8252). The person picks how to sign in
-// (Google or GitHub) on the service's own page.
+// port chosen by the system (RFC 8252). When the browser is on another
+// computer, it signs in by code instead (RFC 8628, see device.go). The person
+// picks how to sign in (Google or GitHub) on the service's own page.
 //
 // Access tokens are JWTs checked against the service's key set (ES256 only).
 // Refresh tokens rotate: each refresh stores the new one, and refreshes run
@@ -79,6 +80,10 @@ type Settings interface {
 	SetSetting(ctx context.Context, key, value string) error
 }
 
+// scope is what Brine asks for. offline_access: the service gives a refresh
+// token only when asked, and its access tokens last minutes.
+const scope = "openid email profile offline_access"
+
 const (
 	secretTokens = "saltbe.tokens"
 	settingKey   = "saltbe.profile"
@@ -117,9 +122,12 @@ type Account struct {
 	roots    *x509.CertPool // tests: trust a test server's certificate
 	timeout  time.Duration  // tests: shorter than defaultTimeout
 	stateTTL time.Duration  // tests: shorter than stateTTL
+	// pollEvery (tests) replaces the interval of a sign-in by code.
+	pollEvery time.Duration
 
 	mu      sync.Mutex
 	pending map[string]*pending
+	device  *deviceSignIn
 
 	warnOnce sync.Once
 
@@ -275,9 +283,7 @@ func (a *Account) Begin(ctx context.Context, back string, done func(Profile, err
 	q.Set("response_type", "code")
 	q.Set("client_id", a.clientID())
 	q.Set("redirect_uri", redirect)
-	// offline_access: the service gives a refresh token only when asked, and
-	// its access tokens last minutes.
-	q.Set("scope", "openid email profile offline_access")
+	q.Set("scope", scope)
 	q.Set("state", state)
 	q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(sum[:]))
 	q.Set("code_challenge_method", "S256")
@@ -410,6 +416,11 @@ func (a *Account) Finish(ctx context.Context, state, code string) (Profile, erro
 	}, &t); err != nil {
 		return Profile{}, err
 	}
+	return a.signedIn(ctx, m, t)
+}
+
+// signedIn checks the tokens of a completed sign-in and keeps them.
+func (a *Account) signedIn(ctx context.Context, m *metadata, t tokenResponse) (Profile, error) {
 	if err := t.check(); err != nil {
 		return Profile{}, err
 	}

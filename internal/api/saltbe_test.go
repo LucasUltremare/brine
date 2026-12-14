@@ -14,6 +14,7 @@ type stubCloud struct {
 	done     func(saltbe.Profile, error)
 	signOuts int
 	revokeOK bool
+	device   *saltbe.DeviceCode
 }
 
 func (c *stubCloud) Enabled() bool { return true }
@@ -22,6 +23,18 @@ func (c *stubCloud) Begin(_ context.Context, back string, done func(saltbe.Profi
 	return "https://auth.example.test/authorize?client_id=test-client", nil
 }
 func (c *stubCloud) Profile(context.Context) (saltbe.Profile, bool) { return saltbe.Profile{}, false }
+func (c *stubCloud) BeginDevice(_ context.Context, done func(saltbe.Profile, error)) (saltbe.DeviceCode, error) {
+	c.done = done
+	c.device = &saltbe.DeviceCode{UserCode: "BCDF-GHJK", URL: "https://auth.example.test/device?code=BCDF-GHJK"}
+	return *c.device, nil
+}
+func (c *stubCloud) Device() (saltbe.DeviceCode, bool) {
+	if c.device == nil {
+		return saltbe.DeviceCode{}, false
+	}
+	return *c.device, true
+}
+func (c *stubCloud) CancelDevice() { c.device = nil }
 func (c *stubCloud) SignOut(context.Context) error {
 	c.signOuts++
 	if !c.revokeOK {
@@ -56,10 +69,31 @@ func TestSaltbeAccountRoutes(t *testing.T) {
 		t.Fatalf("back to %q", c.back)
 	}
 	c.done(saltbe.Profile{Email: "dev@example.test", Plan: "free"}, nil)
-	// A paired device cannot start it.
-	dev := e.pairAs("full", "Phone")
-	if w := e.do("POST", "192.168.1.20:7433", "/api/v1/saltbe/sign-in", dev, ""); w.Code != 403 {
-		t.Fatalf("sign-in from a device: %d", w.Code)
+	// A paired device cannot get the redirect, so it signs in by code.
+	dev, viewer := e.pairAs("full", "Phone"), e.pairAs("view", "TV")
+	const lan, code = "192.168.1.20:7433", `"user_code":"BCDF-GHJK"`
+	if w := e.do("POST", lan, "/api/v1/saltbe/sign-in", viewer, ""); w.Code != 403 || c.device != nil {
+		t.Fatalf("sign-in from a view-only device: %d", w.Code)
+	}
+	if w := e.do("POST", lan, "/api/v1/saltbe/sign-in", dev, ""); w.Code != 200 || !strings.Contains(w.Body.String(), code) ||
+		strings.Contains(w.Body.String(), "authorize") {
+		t.Fatalf("sign-in from a device: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("GET", lan, "/api/v1/saltbe", dev, ""); !strings.Contains(w.Body.String(), code) {
+		t.Fatalf("the code in progress is not shown: %s", w.Body)
+	}
+	if w := e.do("GET", lan, "/api/v1/saltbe", viewer, ""); w.Code != 200 || strings.Contains(w.Body.String(), "BCDF") {
+		t.Fatalf("a view-only device sees the code: %s", w.Body)
+	}
+	if w := e.do("DELETE", lan, "/api/v1/saltbe/sign-in", viewer, ""); w.Code != 403 {
+		t.Fatalf("cancel from a view-only device: %d", w.Code)
+	}
+	if w := e.do("DELETE", lan, "/api/v1/saltbe/sign-in", dev, ""); w.Code != 204 || c.device != nil {
+		t.Fatalf("cancel: %d", w.Code)
+	}
+	// The owner can ask for a code too (an SSH tunnel looks like this computer).
+	if w := e.do("POST", "127.0.0.1:7433", "/api/v1/saltbe/sign-in", e.owner, `{"device":true}`); w.Code != 200 || !strings.Contains(w.Body.String(), code) {
+		t.Fatalf("code for the owner: %d %s", w.Code, w.Body)
 	}
 	// The old callback route on Brine's own port is gone (the redirect goes
 	// to a one-shot loopback listener now), and it needs a sign-in like any
@@ -71,7 +105,10 @@ func TestSaltbeAccountRoutes(t *testing.T) {
 	if w := e.do("POST", "127.0.0.1:7433", "/api/v1/saltbe/sign-out", e.owner, ""); w.Code != 204 || c.signOuts != 1 {
 		t.Fatalf("sign-out: %d", w.Code)
 	}
-	if w := e.do("POST", "192.168.1.20:7433", "/api/v1/saltbe/sign-out", dev, ""); w.Code != 403 {
+	if w := e.do("POST", "192.168.1.20:7433", "/api/v1/saltbe/sign-out", viewer, ""); w.Code != 403 || c.signOuts != 1 {
+		t.Fatalf("sign-out from a view-only device: %d", w.Code)
+	}
+	if w := e.do("POST", "192.168.1.20:7433", "/api/v1/saltbe/sign-out", dev, ""); w.Code != 204 || c.signOuts != 2 {
 		t.Fatalf("sign-out from a device: %d", w.Code)
 	}
 }

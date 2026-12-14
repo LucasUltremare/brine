@@ -924,7 +924,8 @@ function StorageTab({ onError }: { onError: (m: string) => void }) {
           ))}
         </div>
         <p className="sub mt-3 text-[11.5px]">
-          The container image and CLI logins are not counted. There is no storage quota.
+          The container image and CLI logins are not counted. There is no storage quota. After an update, Brine keeps
+          the image of the current and the previous version and removes older ones that no session uses.
         </p>
       </section>
 
@@ -1362,11 +1363,17 @@ function SaltbeTab({ onError }: { onError: (m: string) => void }) {
   const [st, setSt] = useState<SaltbeStatus | null>(null);
   const [me, setMe] = useState<Identity | null>(null);
   const [busy, setBusy] = useState(false);
-  const result = new URLSearchParams(location.search).get("saltbe");
+  const [result, setResult] = useState(() => new URLSearchParams(location.search).get("saltbe"));
+  const waiting = useRef(false);
   const load = useCallback(() => {
     api
       .saltbe()
-      .then(setSt)
+      .then((s) => {
+        // The code was on screen and is gone, without an account: refused or expired.
+        if (waiting.current && !s.device && !s.signed_in) setResult("failed");
+        waiting.current = !!s.device;
+        setSt(s);
+      })
       .catch((e: Error) => onError(e.message));
   }, [onError]);
   useEffect(() => {
@@ -1378,15 +1385,29 @@ function SaltbeTab({ onError }: { onError: (m: string) => void }) {
   }, [load]);
   useFeedEvent("saltbe.changed", load);
 
-  const signIn = () => {
+  const signIn = (device = false) => {
     setBusy(true);
+    setResult(null);
     api
-      .saltbeSignIn()
-      .then((r) => window.location.assign(r.url))
+      .saltbeSignIn(device)
+      .then((r) => {
+        if (r.url) return window.location.assign(r.url);
+        setBusy(false);
+        load();
+        // A browser may block this one; the code's card has the same link.
+        if (r.device) window.open(r.device.url, "_blank", "noopener");
+      })
       .catch((e: Error) => {
         onError(e.message);
         setBusy(false);
       });
+  };
+  const cancel = () => {
+    waiting.current = false;
+    api
+      .saltbeCancel()
+      .then(load)
+      .catch((e: Error) => onError(e.message));
   };
   const signOut = () => {
     setBusy(true);
@@ -1412,11 +1433,31 @@ function SaltbeTab({ onError }: { onError: (m: string) => void }) {
             title={st.profile.email}
             sub={`Plan: ${st.profile.plan.replace("_", " ")} · signed in ${ago(st.profile.signed_in)}`}
             right={
-              <button type="button" className="btn sm" disabled={busy || !me?.owner} onClick={signOut}>
+              <button type="button" className="btn sm" disabled={busy || me?.read_only} onClick={signOut}>
                 Sign out
               </button>
             }
           />
+        ) : st?.device ? (
+          <div className="flex flex-col items-center gap-3 text-center" role="status">
+            <p className="h3">Confirm this code on Saltbe</p>
+            <p className="font-mono text-[30px] font-semibold tracking-[0.12em] text-[var(--t1)] select-all">
+              {st.device.user_code}
+            </p>
+            <p className="sub max-w-[440px]">
+              Check that Saltbe shows this same code, sign in with Google or GitHub, and allow it. This page continues
+              by itself. The code works until{" "}
+              {new Date(st.device.expires_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <a className="btn primary" href={st.device.url} target="_blank" rel="noopener noreferrer">
+                <Icon name="ext" size={14} /> Open {new URL(st.device.url).host}
+              </a>
+              <button type="button" className="btn" onClick={cancel}>
+                Cancel
+              </button>
+            </div>
+          </div>
         ) : st?.available ? (
           <div className="flex flex-wrap items-center gap-3">
             <div className="min-w-0 flex-1">
@@ -1424,10 +1465,22 @@ function SaltbeTab({ onError }: { onError: (m: string) => void }) {
               <p className="sub">
                 {me?.owner
                   ? "Opens Saltbe in this browser, where you choose Google or GitHub, then comes back here."
-                  : "Sign in from the computer running Brine."}
+                  : me?.read_only
+                    ? "This device can only watch. Sign in from one that can control Brine."
+                    : "Opens Saltbe with a short code to confirm. You choose Google or GitHub there."}
               </p>
+              {me?.owner ? (
+                <button type="button" className="link mt-1 text-[12px]" disabled={busy} onClick={() => signIn(true)}>
+                  Browser on another computer? Use a code
+                </button>
+              ) : null}
             </div>
-            <button type="button" className="btn primary" disabled={busy || !me?.owner} onClick={signIn}>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={busy || !me || me.read_only}
+              onClick={() => signIn()}
+            >
               <Icon name="user" size={14} /> Sign in with Saltbe
             </button>
           </div>
