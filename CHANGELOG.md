@@ -3,7 +3,17 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
-## 0.3.0 (unreleased)
+## 0.2.0 (2026-12-14)
+
+Highlights:
+
+- **Sign in with your Saltbe account** through the Saltbe auth service (OAuth 2.0 /
+  OpenID Connect with PKCE, loopback redirect), over a locked-down connection. See
+  [Saltbe account sign-in](#saltbe-account-sign-in).
+- **Breaking:** the `/api/v1/saltbe/callback` route was removed. The sign-in callback now
+  goes to a one-shot loopback listener on `127.0.0.1`, so the auth service has to accept
+  loopback redirects on any port. The issuer must also be exactly `BRINE_SALTBE_URL`, and
+  every endpoint must be on the issuer's host.
 
 ### Memory (v0.3)
 
