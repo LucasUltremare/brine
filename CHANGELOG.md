@@ -3,7 +3,7 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
-## Unreleased
+## 0.3.2 (2026-12-14)
 
 - **Sign in with Saltbe from any device**, for a Brine on a server: Brine shows a short code
   to confirm on Saltbe's page (OAuth 2.0 Device Authorization Grant, RFC 8628). Before, the
