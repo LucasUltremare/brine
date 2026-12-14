@@ -6,6 +6,7 @@ import { navigate } from "../lib/router";
 import { AGENT_PROJECT, plural, type Project } from "../lib/sessions";
 import { taskStore, useTasks } from "../lib/tasks";
 import { Icon } from "./icons";
+import { ProjectUpdate } from "./project-update";
 import { Field, Sheet } from "./sheet";
 import { Switch } from "./status";
 
@@ -102,6 +103,7 @@ export function ProjectSettingsSheet({
             </button>
           </div>
         </Field>
+        {own ? <ProjectUpdate project={p} /> : null}
         {own && tasks.loaded && !tasks.unavailable ? (
           <div className="card p-3.5">
             <div className="flex items-start gap-3">

@@ -9,11 +9,9 @@ import {
   type NetStatus,
   type PairCode,
   type SaltbeStatus,
-  type RepoUpdate,
   type Settings,
   type Usage,
   type WatchSettings,
-  type WatchStatus,
 } from "../lib/api";
 import { roleBlocked } from "../lib/devices";
 import {
@@ -74,11 +72,6 @@ const TABS: Record<SettingsTab, { label: string; icon: IconName; lead: string }>
     label: "Network",
     icon: "net",
     lead: "Where Brine can be reached from. Everything is off until you turn it on.",
-  },
-  remotes: {
-    label: "Remotes",
-    icon: "branch",
-    lead: "Brine can look at each project's remote (GitHub) now and then and tell you when there are new commits. It only reads: nothing is fetched into your folders and sessions are never touched.",
   },
   storage: { label: "Storage", icon: "disk", lead: "What Brine keeps on this computer, and how to get space back." },
   theme: { label: "Theme", icon: "palette", lead: "Saved on this device. Other paired devices keep their own look." },
@@ -154,8 +147,6 @@ export function SettingsPage({
               <NetworkTab onError={onError} />
             ) : tab === "account" ? (
               <SaltbeTab onError={onError} />
-            ) : tab === "remotes" ? (
-              <RemotesTab onError={onError} />
             ) : tab === "storage" ? (
               <StorageTab onError={onError} />
             ) : tab === "updates" ? (
@@ -817,187 +808,6 @@ function CloudflareCard({
   );
 }
 
-// ---------------------------------------------------------------- remotes
-
-const WATCH_INTERVALS = [5, 15, 30, 60, 180, 720, 1440];
-
-function intervalLabel(m: number): string {
-  return m < 60 ? `Every ${m} minutes` : m === 60 ? "Every hour" : m === 1440 ? "Once a day" : `Every ${m / 60} hours`;
-}
-
-function updateLabel(u: RepoUpdate): string {
-  switch (u.kind) {
-    case "moved":
-      return `new commits · ${shortCommit(u.old)} → ${shortCommit(u.new)}`;
-    case "new":
-      return `new branch · ${shortCommit(u.new)}`;
-    default:
-      return "deleted on the remote";
-  }
-}
-
-function RemotesTab({ onError }: { onError: (m: string) => void }) {
-  const readOnly = useReadOnly();
-  const [st, setSt] = useState<WatchStatus | null>(null);
-  const [missing, setMissing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [patterns, setPatterns] = useState("");
-  const load = useCallback(() => {
-    api
-      .watch()
-      .then((s) => {
-        setSt(s);
-        setPatterns(s.config.branches.join(", "));
-      })
-      .catch(() => setMissing(true));
-  }, []);
-  useEffect(() => load(), [load]);
-  useFeedEvent("repo.updated", load);
-
-  if (missing)
-    return <div className="card p-4 text-[13px] text-[var(--t2)]">This Brine server has no repository watcher.</div>;
-  if (!st) return <div className="card h-40 animate-pulse opacity-60" />;
-  const c = st.config;
-  const save = (patch: Partial<WatchSettings>) =>
-    void api
-      .setWatch(patch)
-      .then(load)
-      .catch((e: Error) => onError(e.message));
-  const check = () => {
-    setBusy(true);
-    api
-      .checkWatch()
-      .then((r) => setSt(r.status))
-      .catch((e: Error) => onError(e.message))
-      .finally(() => setBusy(false));
-  };
-  const savePatterns = () => {
-    const list = patterns
-      .split(/[\s,]+/)
-      .map((p) => p.trim())
-      .filter(Boolean);
-    if (list.join(",") !== c.branches.join(",")) save({ branches: list });
-  };
-
-  return (
-    <>
-      <section className="card divide">
-        <Row
-          icon="refresh"
-          title="Watch the projects' remotes"
-          sub={
-            !c.enabled
-              ? "Off. Brine does not contact the remotes."
-              : st.checking
-                ? "Checking…"
-                : st.last_check
-                  ? `Checked ${ago(st.last_check)}`
-                  : "Not checked yet."
-          }
-          right={
-            <div className="flex items-center gap-3">
-              <select
-                className="field h-8 w-auto"
-                value={c.interval_minutes}
-                disabled={readOnly || !c.enabled}
-                aria-label="How often"
-                onChange={(e) => save({ interval_minutes: Number(e.target.value) })}
-              >
-                {(WATCH_INTERVALS.includes(c.interval_minutes)
-                  ? WATCH_INTERVALS
-                  : [...WATCH_INTERVALS, c.interval_minutes].sort((a, b) => a - b)
-                ).map((m) => (
-                  <option key={m} value={m}>
-                    {intervalLabel(m)}
-                  </option>
-                ))}
-              </select>
-              <Switch
-                on={c.enabled}
-                label="Watch the remotes"
-                onChange={(v) => (readOnly ? undefined : save({ enabled: v }))}
-              />
-            </div>
-          }
-        />
-        <Row
-          icon="branch"
-          title="Branches to follow"
-          sub="The default branch and your sessions' branches are always followed. Add patterns such as release/*."
-          right={
-            <input
-              className="field h-8 w-56"
-              value={patterns}
-              disabled={readOnly}
-              placeholder="release/*, hotfix-*"
-              aria-label="Branch patterns"
-              onChange={(e) => setPatterns(e.target.value)}
-              onBlur={savePatterns}
-              onKeyDown={(e) => e.key === "Enter" && savePatterns()}
-            />
-          }
-        />
-        <Row
-          icon="repo"
-          title="Projects"
-          sub={
-            st.projects.length === 0
-              ? c.enabled
-                ? "Nothing checked yet."
-                : "Turn the watcher on to see each project's remote."
-              : `${plural(st.projects.length, "project")} checked`
-          }
-          right={
-            <button
-              type="button"
-              className="btn"
-              disabled={readOnly || busy || st.checking || !c.enabled}
-              onClick={check}
-            >
-              <Icon name="refresh" size={14} /> Check now
-            </button>
-          }
-        >
-          {st.projects.length ? (
-            <ul className="flex flex-col gap-1 px-4 pb-3 text-[12.5px]">
-              {st.projects.map((p) => (
-                <li key={p.project_id} className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-medium">{p.project}</span>
-                  {p.error ? (
-                    <span className="text-[var(--wait)]">{p.error}</span>
-                  ) : (
-                    <span className="font-mono text-[11.5px] text-[var(--t3)]">
-                      {p.default_branch} ·{" "}
-                      {Object.keys(p.branches ?? {}).length === 1
-                        ? "1 branch"
-                        : `${Object.keys(p.branches ?? {}).length} branches`}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </Row>
-      </section>
-      {st.recent.length ? (
-        <section className="card divide">
-          <Row icon="bell" title="Recent news" />
-          <ul className="flex flex-col gap-1 px-4 py-3 text-[12.5px]">
-            {st.recent.map((u) => (
-              <li key={`${u.project_id}:${u.branch}:${u.at}`} className="flex flex-wrap items-baseline gap-x-2">
-                <span className="font-medium">{u.project}</span>
-                <span className="font-mono text-[11.5px]">{u.branch}</span>
-                <span className="text-[var(--t2)]">{updateLabel(u)}</span>
-                <span className="text-[var(--t3)]">{ago(u.at)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-    </>
-  );
-}
-
 // ---------------------------------------------------------------- storage
 
 const TRASH_DAYS = [7, 14, 30, 90, 0];
@@ -1331,6 +1141,100 @@ function MemoryTab({ onError }: { onError: (m: string) => void }) {
   );
 }
 
+// ---------------------------------------------------------------- new commits
+
+const WATCH_INTERVALS = [5, 15, 30, 60, 180, 720, 1440];
+
+function intervalLabel(m: number): string {
+  return m < 60 ? `Every ${m} minutes` : m === 60 ? "Every hour" : m === 1440 ? "Once a day" : `Every ${m / 60} hours`;
+}
+
+/** The repository watcher (internal/watch). Getting the code is a button on each project. */
+function NewCommits({ onError }: { onError: (m: string) => void }) {
+  const readOnly = useReadOnly();
+  const [c, setC] = useState<WatchSettings | null>(null);
+  const [patterns, setPatterns] = useState("");
+  const load = useCallback(() => {
+    api
+      .watch()
+      .then((s) => {
+        setC(s.config);
+        setPatterns(s.config.branches.join(", "));
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => load(), [load]);
+  if (!c) return null;
+  const save = (patch: Partial<WatchSettings>) =>
+    void api
+      .setWatch(patch)
+      .then(load)
+      .catch((e: Error) => onError(e.message));
+  const savePatterns = () => {
+    const list = patterns
+      .split(/[\s,]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (list.join(",") !== c.branches.join(",")) save({ branches: list });
+  };
+  return (
+    <section aria-label="New commits" className="card divide">
+      <Row
+        icon="branch"
+        title="New commits in your projects"
+        sub="Brine looks at each project's remote now and then, and marks the projects with new code. For every device."
+        right={
+          <div className="flex items-center gap-3">
+            {c.enabled ? (
+              <select
+                className="field h-8 w-auto"
+                value={c.interval_minutes}
+                disabled={readOnly}
+                aria-label="How often"
+                onChange={(e) => save({ interval_minutes: Number(e.target.value) })}
+              >
+                {(WATCH_INTERVALS.includes(c.interval_minutes)
+                  ? WATCH_INTERVALS
+                  : [...WATCH_INTERVALS, c.interval_minutes].sort((a, b) => a - b)
+                ).map((m) => (
+                  <option key={m} value={m}>
+                    {intervalLabel(m)}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            <Switch
+              on={c.enabled}
+              label="New commits in your projects"
+              disabled={readOnly}
+              onChange={(v) => save({ enabled: v })}
+            />
+          </div>
+        }
+      />
+      {c.enabled ? (
+        <Row
+          icon="bell"
+          title="Other branches to follow"
+          sub="The default branch and your sessions' branches are always followed."
+          right={
+            <input
+              className="field h-8 w-56"
+              value={patterns}
+              disabled={readOnly}
+              placeholder="release/*, hotfix-*"
+              aria-label="Branch patterns"
+              onChange={(e) => setPatterns(e.target.value)}
+              onBlur={savePatterns}
+              onKeyDown={(e) => e.key === "Enter" && savePatterns()}
+            />
+          }
+        />
+      ) : null}
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------- notifications
 
 function NotificationsTab({ onError }: { onError: (m: string) => void }) {
@@ -1422,6 +1326,8 @@ function NotificationsTab({ onError }: { onError: (m: string) => void }) {
           </Row>
         </li>
       </ul>
+
+      <NewCommits onError={onError} />
 
       <section aria-label="Muted sessions">
         <h3 className="h3 mb-2 mt-2">

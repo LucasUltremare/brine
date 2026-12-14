@@ -26,6 +26,7 @@ import { DeleteSessionSheet, MoveSheet, NewSessionSheet } from "../components/di
 import { AskBar } from "../components/ask-bar";
 import { PRLink, PullRequestSheet, usePullRequest } from "../components/pull-request";
 import { Icon } from "../components/icons";
+import { ProjectUpdate } from "../components/project-update";
 import { MenuButton } from "../components/menu";
 import { useAccounts } from "../lib/accounts";
 import { useReadOnly } from "../lib/me";
@@ -160,6 +161,7 @@ export function SessionsPage({ route, view, onError }: { route: Route; view: Vie
     groups.length > 1 || (groups[0] && groups[0].key !== "*" && view.kind === "all" && folders.length > 0);
 
   const title = viewTitle(view, folders);
+  const viewed = view.kind === "project" ? projects.find((p) => p.name === view.name) : undefined;
   const summary = loaded
     ? `${plural(inView.length, "session")} · ${running} live${waiting ? ` · ${waiting} waiting for you` : ""}`
     : "loading…";
@@ -199,6 +201,11 @@ export function SessionsPage({ route, view, onError }: { route: Route; view: Vie
         <NoProjects onGitHub={github && !readOnly ? () => setCreating(true) : undefined} />
       ) : (
         <>
+          {viewed && viewed.name !== AGENT_PROJECT ? (
+            <div className="mb-3">
+              <ProjectUpdate key={viewed.id} project={viewed} />
+            </div>
+          ) : null}
           <div
             className="mb-3 flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none]"
             role="toolbar"

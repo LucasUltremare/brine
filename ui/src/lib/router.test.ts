@@ -19,7 +19,7 @@ describe("match", () => {
     expect(match("/settings/accounts")).toEqual({ name: "settings", tab: "accounts" });
     expect(match("/settings/network")).toEqual({ name: "settings", tab: "network" });
     expect(match("/settings/memory")).toEqual({ name: "settings", tab: "memory" });
-    expect(match("/settings/remotes")).toEqual({ name: "settings", tab: "remotes" });
+    expect(match("/settings/remotes")).toEqual({ name: "settings", tab: "notifications" });
     expect(match("/settings/nope")).toEqual({ name: "settings", tab: "accounts" });
     // The Saltbe account tab has no menu entry when the account is off, but
     // its page is where the sign-in comes back to.

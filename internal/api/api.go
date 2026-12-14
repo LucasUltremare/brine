@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/projects/{id}/folder", s.moveProject)
 	mux.HandleFunc("PATCH /api/v1/projects/{id}", s.renameProject)
 	mux.HandleFunc("DELETE /api/v1/projects/{id}", s.removeProject)
+	mux.HandleFunc("POST /api/v1/projects/{id}/update", s.updateProject)
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.auditedFunc("delete_session", s.sessionTarget, s.deleteSession, "mode", "purge"))
 	mux.HandleFunc("GET /api/v1/sessions/{id}/term", s.terminal)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/shells", s.listShells)

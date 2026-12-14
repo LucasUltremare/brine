@@ -146,8 +146,18 @@ export interface WatchProject {
   remote?: string;
   default_branch?: string;
   branches?: Record<string, string>;
+  /** The remote has commits that the project's folder does not. */
+  behind?: boolean;
   checked_at: string;
   error?: string;
+}
+
+/** What updating a project did (orch.ProjectUpdate); commits 0: up to date. */
+export interface ProjectUpdate {
+  branch: string;
+  old: string;
+  new: string;
+  commits: number;
 }
 
 export interface WatchStatus {
@@ -359,6 +369,8 @@ export const api = {
   projects: () => call<Project[]>("GET", "/api/v1/projects"),
   renameProject: (p: string, name: string) => call<Project>("PATCH", `/api/v1/projects/${id(p)}`, { name }),
   removeProject: (p: string) => call<void>("DELETE", `/api/v1/projects/${id(p)}`),
+  /** Brings the project's folder up to its remote. A big repository takes minutes. */
+  updateProject: (p: string) => call<ProjectUpdate>("POST", `/api/v1/projects/${id(p)}/update`, undefined, 16 * 60_000),
   addProject: (path: string, name?: string) => call<Project>("POST", "/api/v1/projects", { path, name: name ?? "" }),
   githubRepos: (refresh = false) =>
     call<{ repos: GitHubRepo[] }>("GET", `/api/v1/github/repos${refresh ? "?refresh=1" : ""}`, undefined, 150_000),

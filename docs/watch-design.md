@@ -1,6 +1,7 @@
 # Repository watcher: news from each project's remote
 
-Status: built for 0.3. Code: `internal/watch`, `internal/api/watch.go`, Settings → Remotes.
+Status: built for 0.3. Code: `internal/watch`, `internal/api/watch.go`, Settings → Notifications
+(the switch) and a project's page (Update).
 
 Sessions work on their own copies of a project, so while they run the project's remote
 (usually GitHub) moves on without anyone noticing: a teammate merges into `main`, a
@@ -21,6 +22,24 @@ code.
   turns it on. Off, no git runs, nothing is saved and no event is published.
 - **No credentials shown.** Remote URLs and git errors lose any `user:password@` before
   they reach the API, the UI or the log.
+
+- **Private GitHub repositories.** When the computer's git cannot read a GitHub remote, the
+  same `ls-remote` runs in a short-lived container that mounts the GitHub sign-in
+  (`orch.GitHubRepos.ListHeads`). Brine never reads the token.
+
+## Getting the code
+
+The watcher only tells. `POST /api/v1/projects/{id}/update` (the Update button on a project,
+`brine project update NAME`) brings the branch checked out in the project's folder up to its
+remote (`internal/orch/refresh.go`):
+
+- fast-forward only. A folder with uncommitted changes, or with commits the remote does not
+  have while the remote has others, is left as it is and the answer says why;
+- the computer's git fetches. When it cannot read a GitHub repository, a container with the
+  GitHub sign-in fetches into a repository of its own and hands over a bundle (plain data);
+- running sessions keep their own copies. New ones start from the new code.
+
+`behind` in `GET /api/v1/watch` says that the remote has commits the folder does not.
 
 ## What is followed
 
@@ -63,8 +82,4 @@ changing the interval takes effect without a restart.
 
 ## Not in this version
 
-- Projects cloned from GitHub through Brine whose repository is private: the GitHub sign-in
-  lives in a folder only containers mount, and the host's git may have no credentials for
-  them. Those projects show an error. Running `ls-remote` in a short-lived container that
-  mounts the sign-in (as Publisher does) would fix this.
 - How many commits are new: `ls-remote` gives only heads, and counting would need a fetch.

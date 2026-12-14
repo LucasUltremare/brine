@@ -36,7 +36,6 @@ export type SettingsTab =
   | "memory"
   | "notifications"
   | "network"
-  | "remotes"
   | "storage"
   | "theme"
   | "updates"
@@ -48,7 +47,6 @@ export const SETTINGS_TABS: SettingsTab[] = [
   "memory",
   "notifications",
   "network",
-  "remotes",
   "storage",
   "theme",
   "updates",
@@ -58,6 +56,8 @@ export const SETTINGS_TABS: SettingsTab[] = [
 
 function settingsTab(b: string | undefined): SettingsTab {
   if (b === "account") return "account";
+  // The old Remotes tab: its switch is under Notifications now.
+  if (b === "remotes") return "notifications";
   return SETTINGS_TABS.includes(b as SettingsTab) ? (b as SettingsTab) : "accounts";
 }
 

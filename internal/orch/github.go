@@ -37,6 +37,9 @@ type GitHubRepos struct {
 	cache    []Repo
 	cachedAt time.Time
 	cloning  map[string]bool
+	updating map[string]bool // project folders being updated (refresh.go)
+
+	testRemote *env.Mount // tests: a local repository in GitHub's place
 }
 
 // Repo is one repository.

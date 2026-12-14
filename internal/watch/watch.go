@@ -3,7 +3,8 @@
 // project (the ones its sessions work on, plus the patterns the user lists).
 //
 // It only reads. Each check is one `git ls-remote origin` in the project's
-// folder on this computer: nothing is fetched, no ref is written, and session
+// folder on this computer (or, for a GitHub repository that its git cannot
+// read, the same with the GitHub sign-in: ReadRemote): nothing is fetched, no ref is written, and session
 // clones are never opened (gitx: host-side git never runs inside a session
 // clone). A session's work cannot be changed by the watcher.
 //
@@ -102,7 +103,10 @@ type ProjectStatus struct {
 	DefaultBranch string            `json:"default_branch,omitempty"`
 	Branches      map[string]string `json:"branches,omitempty"` // followed branch → head
 	CheckedAt     time.Time         `json:"checked_at"`
-	Error         string            `json:"error,omitempty"`
+	// Behind: the remote has commits for the branch the project's folder is
+	// on that the folder does not have.
+	Behind bool   `json:"behind,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // Status is what GET /api/v1/watch shows.
@@ -126,6 +130,9 @@ type Watcher struct {
 	// Git runs git (nil: the real one); GitBin is its path (default "git").
 	Git    execx.Runner
 	GitBin string
+	// ReadRemote lists the branches of a remote that git could not read (err
+	// says why), or returns the error to show (nil: show err).
+	ReadRemote func(ctx context.Context, remote string, err error) (string, error)
 	// Publish sends an Update to the event hub (nil: nowhere).
 	Publish func(typ string, d any)
 	Log     *slog.Logger
@@ -386,12 +393,16 @@ func (w *Watcher) checkProject(ctx context.Context, p store.Project, sessionBran
 	}
 	ps.Remote = StripCredentials(strings.TrimSpace(url))
 	out, err := w.git(ctx, 60*time.Second, "-C", p.HostPath, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/*")
+	if err != nil && w.ReadRemote != nil {
+		out, err = w.ReadRemote(ctx, strings.TrimSpace(url), err)
+	}
 	if err != nil {
 		ps.Error = StripCredentials(err.Error())
 		return ps, nil
 	}
 	def, heads := ParseLsRemote(out)
 	ps.DefaultBranch = def
+	ps.Behind = w.behind(ctx, p.HostPath, heads)
 
 	follow := func(b string) bool {
 		if b == def || slices.Contains(sessionBranches, b) {
@@ -437,6 +448,34 @@ func (w *Watcher) checkProject(ctx context.Context, p store.Project, sessionBran
 	}
 	slices.SortFunc(news, func(a, b Update) int { return strings.Compare(a.Branch, b.Branch) })
 	return ps, news
+}
+
+// Updated notes that a project's folder just caught up with its remote.
+func (w *Watcher) Updated(projectID string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if ps, ok := w.projects[projectID]; ok {
+		ps.Behind, ps.Error = false, ""
+		w.projects[projectID] = ps
+	}
+}
+
+// behind reports whether heads has something new for the branch checked out
+// in dir. A commit the folder does not know makes merge-base fail: new too.
+func (w *Watcher) behind(ctx context.Context, dir string, heads map[string]string) bool {
+	if len(heads) == 0 {
+		return false
+	}
+	branch, err := w.git(ctx, 15*time.Second, "-C", dir, "symbolic-ref", "--short", "-q", "HEAD")
+	if err != nil {
+		return false
+	}
+	head := heads[strings.TrimSpace(branch)]
+	if head == "" {
+		return false
+	}
+	_, err = w.git(ctx, 15*time.Second, "-C", dir, "merge-base", "--is-ancestor", head, "HEAD")
+	return err != nil
 }
 
 // ParseLsRemote reads `git ls-remote --symref` output: the default branch

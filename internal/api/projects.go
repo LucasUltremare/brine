@@ -1,7 +1,11 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/LucasUltremare/brine/internal/orch"
 	"github.com/LucasUltremare/brine/internal/store"
@@ -22,6 +26,39 @@ func (s *Server) renameProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, p)
+}
+
+// updateProject: POST /api/v1/projects/{id}/update brings the project's
+// folder up to its remote (fast-forward only). 409 says why it could not.
+func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
+	if !s.needGitHub(w) {
+		return
+	}
+	// A client going away must not stop git halfway.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 16*time.Minute)
+	defer cancel()
+	p, err := s.M.Store().Project(ctx, r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	u, err := s.GitHub.UpdateProject(ctx, p.HostPath)
+	if err != nil {
+		s.auditUser(ctx, who(r), "update_project", p.Name, "", "error")
+		// Either way the message is for the person: say it as it is.
+		code := http.StatusBadGateway
+		if errors.Is(err, orch.ErrCannotUpdate) || errors.Is(err, orch.ErrNotSignedIn) {
+			code = http.StatusConflict
+		}
+		writeJSON(w, code, map[string]string{"error": err.Error()})
+		return
+	}
+	if s.Watch != nil {
+		s.Watch.Updated(p.ID)
+	}
+	s.log("project updated from its remote", "project", p.Name, "commits", u.Commits)
+	s.auditUser(ctx, who(r), "update_project", p.Name, u.Branch+" +"+strconv.Itoa(u.Commits), "ok")
+	writeJSON(w, 200, u)
 }
 
 // removeProject: DELETE /api/v1/projects/{id} forgets a project with no

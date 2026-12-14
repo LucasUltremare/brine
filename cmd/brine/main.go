@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -91,6 +92,7 @@ Accounts (Claude, Codex, Gemini, Antigravity, GitHub):
 Projects:
   brine project add PATH [--name NAME]
   brine project ls
+  brine project update NAME                 # new commits from its remote (fast-forward only)
 
 Sessions:
   brine session new --project P --cli claude|codex|gemini|antigravity|shell [--name N] [--ref REF] [--wait]
@@ -445,7 +447,8 @@ func up(args []string) error {
 
 	// The repository watcher (internal/watch): off unless watch.enabled is
 	// on; it only reads the remotes and never touches a session's clone.
-	repoWatch := &watch.Watcher{St: st, Log: log, Publish: func(typ string, d any) { hub.Publish(typ, d) }}
+	repoWatch := &watch.Watcher{St: st, Log: log, ReadRemote: githubRepos.ListHeads,
+		Publish: func(typ string, d any) { hub.Publish(typ, d) }}
 	go repoWatch.Run(ctx, 30*time.Second)
 
 	saltbeIssuer := saltbe.IssuerOr(os.Getenv("BRINE_SALTBE_URL"))
@@ -647,7 +650,7 @@ func status() error {
 
 func project(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: brine project add PATH [--name N] | ls")
+		return errors.New("usage: brine project add PATH [--name N] | ls | update NAME")
 	}
 	c := newClient()
 	switch args[0] {
@@ -685,6 +688,19 @@ func project(args []string) error {
 			fmt.Fprintf(tw, "%s\t%s\n", p.Name, p.HostPath)
 		}
 		tw.Flush()
+	case "update":
+		if len(args) != 2 {
+			return errors.New("usage: brine project update NAME")
+		}
+		var u orch.ProjectUpdate
+		if err := c.do("POST", "/api/v1/projects/"+url.PathEscape(args[1])+"/update", nil, &u); err != nil {
+			return err
+		}
+		if u.Commits == 0 {
+			fmt.Printf("%s is up to date (%s)\n", args[1], u.Branch)
+		} else {
+			fmt.Printf("%s: %d new commits on %s (%.7s → %.7s)\n", args[1], u.Commits, u.Branch, u.Old, u.New)
+		}
 	default:
 		return fmt.Errorf("unknown project command %q", args[0])
 	}

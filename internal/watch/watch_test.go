@@ -218,15 +218,18 @@ func TestProjectWithoutRemote(t *testing.T) {
 	}
 }
 
+// countingGit counts the remote calls.
 type countingGit struct {
 	mu    sync.Mutex
 	calls int
 }
 
 func (c *countingGit) Run(_ context.Context, _ string, args []string, _ execx.Opts) (execx.Result, error) {
-	c.mu.Lock()
-	c.calls++
-	c.mu.Unlock()
+	if has(args, "ls-remote") {
+		c.mu.Lock()
+		c.calls++
+		c.mu.Unlock()
+	}
 	if has(args, "get-url") {
 		return execx.Result{Stdout: []byte("https://github.com/o/r.git\n")}, nil
 	}
@@ -281,15 +284,15 @@ func TestRunChecksOnInterval(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { wt.Run(ctx, 5*time.Millisecond); close(done) }()
-	waitFor(t, func() bool { return g.n() == 2 }) // get-url + ls-remote
+	waitFor(t, func() bool { return g.n() == 1 })
 	time.Sleep(30 * time.Millisecond)
-	if g.n() != 2 {
+	if g.n() != 1 {
 		t.Fatalf("checked again before the interval: %d calls", g.n())
 	}
 	mu.Lock()
 	now = now.Add(DefaultInterval * time.Minute)
 	mu.Unlock()
-	waitFor(t, func() bool { return g.n() == 4 })
+	waitFor(t, func() bool { return g.n() == 2 })
 	cancel()
 	<-done
 }
@@ -374,5 +377,60 @@ func TestTruncatedListIsAnError(t *testing.T) {
 	}
 	if p := wt.Status(ctx).Projects; len(p) != 1 || !strings.Contains(p[0].Error, "too many branches") {
 		t.Fatalf("status = %+v", p)
+	}
+}
+
+func TestBehindAndPrivateRemote(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	st := newStore()
+	st.projects = []store.Project{{ID: "p1", Name: "demo", HostPath: w.host}}
+	wt := &Watcher{St: st}
+	status := func() ProjectStatus {
+		t.Helper()
+		if _, err := wt.Check(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return wt.Status(ctx).Projects[0]
+	}
+	if s := status(); s.Behind || s.Error != "" {
+		t.Fatalf("same commit: %+v", s)
+	}
+	commit(t, w.other, "second")
+	git(t, w.other, "push", "-q", "origin", "main")
+	if s := status(); !s.Behind {
+		t.Fatalf("new commit: %+v", s)
+	}
+	wt.Updated("p1")
+	if s := wt.Status(ctx).Projects[0]; s.Behind {
+		t.Fatalf("after an update: %+v", s)
+	}
+	git(t, w.host, "pull", "-q", "--ff-only")
+	commit(t, w.host, "local only")
+	if s := status(); s.Behind {
+		t.Fatalf("a folder ahead of the remote: %+v", s)
+	}
+
+	// git cannot read the remote.
+	heads := git(t, w.host, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/*")
+	git(t, w.host, "remote", "set-url", "origin", "https://user:secret@127.0.0.1:1/octo/private.git")
+	if s := status(); s.Error == "" {
+		t.Fatal("no error")
+	}
+	var asked string
+	answer := error(nil)
+	wt.ReadRemote = func(_ context.Context, remote string, err error) (string, error) {
+		asked = remote
+		if err == nil {
+			t.Error("git's error is missing")
+		}
+		return heads, answer
+	}
+	if s := status(); s.Error != "" || s.DefaultBranch != "main" || !strings.Contains(asked, "octo/private") {
+		t.Fatalf("read another way: %+v (asked %q)", s, asked)
+	}
+	answer = errors.New("connect GitHub")
+	if s := status(); s.Error != "connect GitHub" {
+		t.Fatalf("its error: %+v", s)
 	}
 }

@@ -3,6 +3,17 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- **Update a project from its remote**: an Update button on each project, or
+  `brine project update NAME`. Fast-forward only; a folder with work of its own is never
+  changed. New sessions start from the new code.
+- Private GitHub repositories work with the GitHub sign-in connected in Brine, for the
+  update and for the new-commit check. Before, the check failed with
+  `could not read Username` unless the computer's own git had credentials.
+- Settings → Remotes is gone: the new-commit check is under Notifications, and a project
+  with new code says so on its page.
+
 ## 0.3.1 (2026-12-14)
 
 - **Sign in with Saltbe** is offered in every install (Settings → Saltbe account), using
