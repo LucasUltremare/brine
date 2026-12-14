@@ -6,10 +6,13 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,6 +26,8 @@ import (
 // Everything here is made up: the client id, the issuer and the keys, which
 // are generated for each test.
 const testClient = "test-client"
+
+func newTestLogger(w io.Writer) *slog.Logger { return slog.New(slog.NewTextHandler(w, nil)) }
 
 // mem is the vault and the settings.
 type mem struct {
@@ -101,6 +106,14 @@ type fakeAuth struct {
 	revoked   []url.Values
 	reused    bool
 
+	// Per path: answer with a padded (too large) body, answer late, or
+	// redirect elsewhere. urls is every request line the server saw.
+	huge     map[string]bool
+	slow     map[string]time.Duration
+	redirect map[string]string
+	urls     []string
+	stop     chan struct{}
+
 	jwksHits     atomic.Int32
 	refreshCalls atomic.Int32
 	inRefresh    atomic.Int32
@@ -109,9 +122,15 @@ type fakeAuth struct {
 
 type authCode struct{ redirect, challenge string }
 
-func newFakeAuth(t *testing.T) *fakeAuth {
+func newFakeAuth(t *testing.T) *fakeAuth { return startFakeAuth(t, false) }
+
+// newFakeAuthTLS serves https with httptest's certificate (for 127.0.0.1).
+func newFakeAuthTLS(t *testing.T) *fakeAuth { return startFakeAuth(t, true) }
+
+func startFakeAuth(t *testing.T, useTLS bool) *fakeAuth {
 	f := &fakeAuth{t: t, keys: map[string]*ecdsa.PrivateKey{}, ttl: time.Hour,
-		codes: map[string]authCode{}, refresh: map[string]string{}, access: map[string]bool{}}
+		codes: map[string]authCode{}, refresh: map[string]string{}, access: map[string]bool{},
+		huge: map[string]bool{}, slow: map[string]time.Duration{}, redirect: map[string]string{}, stop: make(chan struct{})}
 	f.addKey("k1", true)
 	f.signKid = "k1"
 	mux := http.NewServeMux()
@@ -121,9 +140,42 @@ func newFakeAuth(t *testing.T) *fakeAuth {
 	mux.HandleFunc("POST /token", f.token)
 	mux.HandleFunc("GET /userinfo", f.userinfo)
 	mux.HandleFunc("POST /revoke", f.revoke)
-	f.srv = httptest.NewServer(mux)
+	f.srv = httptest.NewUnstartedServer(f.hooks(mux))
+	if useTLS {
+		f.srv.StartTLS()
+	} else {
+		f.srv.Start()
+	}
 	t.Cleanup(f.srv.Close)
+	t.Cleanup(func() { close(f.stop) }) // runs first: ends slow answers
 	return f
+}
+
+func (f *fakeAuth) hooks(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.urls = append(f.urls, r.URL.String())
+		huge, slow, to := f.huge[r.URL.Path], f.slow[r.URL.Path], f.redirect[r.URL.Path]
+		f.mu.Unlock()
+		if slow > 0 {
+			select {
+			case <-time.After(slow):
+			case <-r.Context().Done():
+				return
+			case <-f.stop:
+				return
+			}
+		}
+		switch {
+		case to != "":
+			http.Redirect(w, r, to, http.StatusTemporaryRedirect)
+		case huge:
+			// Valid JSON, just too big.
+			_, _ = fmt.Fprintf(w, `{"pad":%q}`, strings.Repeat("x", 100<<10))
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
 }
 
 func (f *fakeAuth) addKey(kid string, publish bool) *ecdsa.PrivateKey {
@@ -317,17 +369,22 @@ func (f *fakeAuth) revoke(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeAuth) account(m *mem) *Account {
-	return &Account{Issuer: f.srv.URL, ClientID: testClient, Secrets: m, Settings: m}
+	a := &Account{Issuer: f.srv.URL, ClientID: testClient, Secrets: m, Settings: m}
+	if f.srv.TLS != nil {
+		a.roots = x509.NewCertPool()
+		a.roots.AddCert(f.srv.Certificate())
+	}
+	return a
 }
 
 const back = "http://127.0.0.1:7433/settings/account"
 
 // browser follows redirects like a browser would, up to the page Brine
 // sends it back to, and returns where it ended.
-func browser(t *testing.T, link string) (*http.Response, []string) {
+func browser(t *testing.T, f *fakeAuth, link string) (*http.Response, []string) {
 	t.Helper()
 	var seen []string
-	c := &http.Client{CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+	c := &http.Client{Transport: f.srv.Client().Transport, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
 		seen = append(seen, r.URL.String())
 		if strings.HasPrefix(r.URL.String(), back) {
 			return http.ErrUseLastResponse
@@ -343,7 +400,7 @@ func browser(t *testing.T, link string) (*http.Response, []string) {
 }
 
 // signIn runs a whole sign-in through the loopback listener.
-func signIn(t *testing.T, a *Account) Profile {
+func signIn(t *testing.T, f *fakeAuth, a *Account) Profile {
 	t.Helper()
 	var got Profile
 	var gotErr error
@@ -351,7 +408,7 @@ func signIn(t *testing.T, a *Account) Profile {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, _ := browser(t, link)
+	resp, _ := browser(t, f, link)
 	if loc := resp.Header.Get("Location"); loc != back+"?saltbe=ok" || gotErr != nil {
 		t.Fatalf("sign-in ended at %q: %v", loc, gotErr)
 	}

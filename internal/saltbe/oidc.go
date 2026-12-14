@@ -75,7 +75,7 @@ func (a *Account) discover(ctx context.Context) (*metadata, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := a.client().Do(req)
+	resp, err := a.do(req)
 	if err != nil {
 		return nil, fmt.Errorf("saltbe: discovery: %w", err)
 	}
@@ -160,7 +160,7 @@ func (a *Account) fetchJWKS(ctx context.Context, m *metadata) error {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := a.client().Do(req)
+	resp, err := a.do(req)
 	if err != nil {
 		return fmt.Errorf("saltbe: keys: %w", err)
 	}

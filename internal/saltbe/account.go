@@ -22,11 +22,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -92,7 +93,15 @@ type Account struct {
 	ClientID string
 	Secrets  Secrets
 	Settings Settings
-	HTTP     *http.Client
+	// Log gets warnings (nil: none). Tokens and codes are never logged.
+	Log *slog.Logger
+
+	// The HTTP client is built here and cannot be swapped: certificate and
+	// hostname checks are always on (see transport.go).
+	httpOnce sync.Once
+	httpc    *http.Client
+	roots    *x509.CertPool // tests: trust a test server's certificate
+	timeout  time.Duration  // tests: shorter than defaultTimeout
 
 	mu      sync.Mutex
 	pending map[string]*pending
@@ -309,41 +318,6 @@ type stored struct {
 	Expiry  time.Time `json:"expires_at"`
 }
 
-func (a *Account) client() *http.Client {
-	if a.HTTP != nil {
-		return a.HTTP
-	}
-	return &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-}
-
-// oauthError is an error answer of the token or revocation endpoint.
-type oauthError struct{ Code, Desc string }
-
-func (e *oauthError) Error() string { return strings.TrimSpace("saltbe: " + e.Code + " " + e.Desc) }
-
-func readJSON(resp *http.Response, v any) error {
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error string `json:"error"`
-			Desc  string `json:"error_description"`
-		}
-		_ = json.Unmarshal(b, &e)
-		if e.Error != "" {
-			return &oauthError{Code: e.Error, Desc: e.Desc}
-		}
-		return fmt.Errorf("saltbe answered %s", resp.Status)
-	}
-	if v == nil {
-		return nil
-	}
-	return json.Unmarshal(b, v)
-}
-
 func (a *Account) postForm(ctx context.Context, endpoint string, form url.Values, v any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -351,7 +325,7 @@ func (a *Account) postForm(ctx context.Context, endpoint string, form url.Values
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := a.client().Do(req)
+	resp, err := a.do(req)
 	if err != nil {
 		return err
 	}
@@ -424,7 +398,7 @@ func (a *Account) userinfo(ctx context.Context, m *metadata, access string) (Pro
 	}
 	req.Header.Set("Authorization", "Bearer "+access)
 	req.Header.Set("Accept", "application/json")
-	resp, err := a.client().Do(req)
+	resp, err := a.do(req)
 	if err != nil {
 		return Profile{}, err
 	}

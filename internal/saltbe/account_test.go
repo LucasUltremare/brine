@@ -41,7 +41,7 @@ func TestSignInWithLoopbackRedirect(t *testing.T) {
 		t.Fatalf("redirect_uri must be 127.0.0.1 on an ephemeral port: %s", ru)
 	}
 
-	resp, _ := browser(t, link)
+	resp, _ := browser(t, f, link)
 	if resp.Header.Get("Location") != back+"?saltbe=ok" {
 		t.Fatalf("came back to %q", resp.Header.Get("Location"))
 	}
@@ -93,7 +93,7 @@ func TestWrongStateIsRefused(t *testing.T) {
 		t.Fatalf("unknown state: %v", err)
 	}
 	// The real one still works, once.
-	resp, _ := browser(t, link)
+	resp, _ := browser(t, f, link)
 	if resp.Header.Get("Location") != back+"?saltbe=ok" {
 		t.Fatalf("real sign-in after a wrong state: %q", resp.Header.Get("Location"))
 	}
@@ -183,7 +183,7 @@ func TestAccessTokenChecks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			resp, _ := browser(t, link)
+			resp, _ := browser(t, f, link)
 			if resp.Header.Get("Location") != back+"?saltbe=failed" || !errors.Is(gotErr, ErrInvalidToken) {
 				t.Fatalf("accepted: %q %v", resp.Header.Get("Location"), gotErr)
 			}
@@ -195,7 +195,7 @@ func TestAccessTokenChecks(t *testing.T) {
 	// A list that names this client is fine.
 	f := newFakeAuth(t)
 	f.set(func(f *fakeAuth) { f.tamper = func(_, c map[string]any) { c["aud"] = []string{"api", testClient} } })
-	signIn(t, f.account(newMem()))
+	signIn(t, f, f.account(newMem()))
 }
 
 func TestUnknownKidRefetchesKeys(t *testing.T) {
@@ -252,7 +252,7 @@ func TestRefreshRotatesAndRunsOneAtATime(t *testing.T) {
 	a := f.account(m)
 	// The first access token is about to expire.
 	f.set(func(f *fakeAuth) { f.ttl = 30 * time.Second })
-	signIn(t, a)
+	signIn(t, f, a)
 	f.set(func(f *fakeAuth) { f.ttl = time.Hour })
 
 	var wg sync.WaitGroup
@@ -296,7 +296,7 @@ func TestRefreshInSequenceKeepsEachNewToken(t *testing.T) {
 	m := newMem()
 	a := f.account(m)
 	f.set(func(f *fakeAuth) { f.ttl = 30 * time.Second }) // every token needs a refresh
-	signIn(t, a)
+	signIn(t, f, a)
 	for range 5 {
 		if _, err := a.AccessToken(ctx); err != nil {
 			t.Fatal(err)
@@ -314,7 +314,7 @@ func TestRefusedRefreshSignsOut(t *testing.T) {
 	m := newMem()
 	a := f.account(m)
 	f.set(func(f *fakeAuth) { f.ttl = 30 * time.Second })
-	signIn(t, a)
+	signIn(t, f, a)
 	// The service ended the session (for example, after a reuse elsewhere).
 	f.set(func(f *fakeAuth) {
 		for k := range f.refresh {
@@ -337,7 +337,7 @@ func TestRefreshWithBadTokenSignsOut(t *testing.T) {
 	m := newMem()
 	a := f.account(m)
 	f.set(func(f *fakeAuth) { f.ttl = 30 * time.Second })
-	signIn(t, a)
+	signIn(t, f, a)
 	f.set(func(f *fakeAuth) { f.tamper = func(h, _ map[string]any) { h["alg"] = "none" } })
 	if _, err := a.AccessToken(ctx); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("alg none after a refresh: %v", err)
@@ -364,7 +364,7 @@ func TestSignOutRevokes(t *testing.T) {
 	f := newFakeAuth(t)
 	m := newMem()
 	a := f.account(m)
-	signIn(t, a)
+	signIn(t, f, a)
 	var s stored
 	_ = json.Unmarshal([]byte(m.get("secret:"+secretTokens)), &s)
 	if err := a.SignOut(ctx); err != nil {
@@ -386,7 +386,7 @@ func TestSignOutWhenTheServiceIsDown(t *testing.T) {
 	f := newFakeAuth(t)
 	m := newMem()
 	a := f.account(m)
-	signIn(t, a)
+	signIn(t, f, a)
 	f.set(func(f *fakeAuth) {
 		f.meta = func(m map[string]any) { m["revocation_endpoint"] = "http://127.0.0.1:1/revoke" }
 	})
