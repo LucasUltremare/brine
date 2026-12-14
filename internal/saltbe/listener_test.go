@@ -54,7 +54,11 @@ func TestCallbackAcceptsOneValidRedirect(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if !(codes[0] == 303 && codes[1] == 400) && !(codes[0] == 400 && codes[1] == 303) {
+	// One gets the redirect back to Brine. The other is turned away: a 400, or
+	// (when it lands after the first one has begun shutting the listener down)
+	// its connection is closed with no answer, shown here as 0.
+	turnedAway := func(c int) bool { return c == 400 || c == 0 }
+	if !(codes[0] == 303 && turnedAway(codes[1])) && !(turnedAway(codes[0]) && codes[1] == 303) {
 		t.Fatalf("answers: %v", codes)
 	}
 	if calls != 1 {
