@@ -3,7 +3,7 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
-## Unreleased
+## 0.3.1 (2026-12-14)
 
 - **Sign in with Saltbe** is offered in every install (Settings → Saltbe account), using
   `https://auth.saltbe.com`. It stays optional, and Brine does not contact Saltbe until you
