@@ -3,7 +3,7 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
-## Unreleased
+## 0.3.3 (2026-12-14)
 
 - **Brine in Brazilian Portuguese.** Pick the language on the first setup screen or in
   Settings → Theme and language; it starts with your browser's. It is saved per device. The
