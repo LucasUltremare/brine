@@ -5,6 +5,7 @@ import { api, type GitHubRepo, type NetStatus } from "../lib/api";
 import { useFeed } from "../lib/feed";
 import { navigate } from "../lib/router";
 import { AGENT_PROJECT, plural } from "../lib/sessions";
+import { LanguagePicker } from "../components/language";
 import { AccountsPanel } from "../components/accounts";
 import { BRINE_CUBE, BrineCube, CLI_COLOR } from "../components/cli-cube";
 import { GitHubRepoPicker } from "../components/github-repos";
@@ -270,6 +271,9 @@ export function WelcomePage({ onError }: { onError: (m: string) => void }) {
           Every AI coding session runs in its own container on this computer. You reach them from the browser, your
           phone or the terminal.
         </p>
+        <div className="mt-6">
+          <LanguagePicker />
+        </div>
       </>
     );
     cta = (

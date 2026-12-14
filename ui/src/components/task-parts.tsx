@@ -2,6 +2,7 @@
 // state), so they can be tested on their own.
 import { cn } from "../brand";
 import { navigate } from "../lib/router";
+import { t } from "../lib/i18n";
 import { ago, CLI_LABEL } from "../lib/sessions";
 import {
   actionsFor,
@@ -101,12 +102,12 @@ export function TaskInbox({
 }
 
 const FILE_STATUS: Record<DiffFile["status"], string> = {
-  added: "new",
-  deleted: "deleted",
+  added: t("new"),
+  deleted: t("deleted"),
   modified: "",
-  renamed: "renamed",
-  copied: "copied",
-  changed: "mode",
+  renamed: t("renamed"),
+  copied: t("copied"),
+  changed: t("mode"),
 };
 
 /** One changed file: collapsed to its name and counts, expanding to its diff. */

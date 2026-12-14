@@ -5,6 +5,9 @@ version is listed as unreleased.
 
 ## Unreleased
 
+- **Brine in Brazilian Portuguese.** Pick the language on the first setup screen or in
+  Settings → Theme and language; it starts with your browser's. It is saved per device. The
+  `brine` command, server messages and system notifications stay in English for now.
 - **Copy and paste work in the terminal.** Ctrl+V pastes, a selection is copied, and code
   with several lines goes in as one block instead of running line by line. Long text no
   longer closes the connection. There are Paste and Attach buttons, and tmux's own menu no

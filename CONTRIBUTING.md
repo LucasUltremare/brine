@@ -23,6 +23,13 @@ the full list): secrets reach a CLI only on stdin, host-side git never runs in a
 clone after its container started, files written by a container are untrusted, every action
 that changes state is audited, and view-only devices cannot change anything.
 
+## Texts and translations
+
+Write the UI's texts in English, where they are used: the build finds them and puts the
+translation lookup around them (`ui/i18n/transform.ts` explains the rules). Then add the
+Brazilian Portuguese text to `ui/src/i18n/pt-BR.json`; `pnpm test` lists what is missing. If
+you do not speak Portuguese, put the English text there and say so in the pull request.
+
 ## Contributor License Agreement
 
 Before we can merge your first pull request, you need to agree to the

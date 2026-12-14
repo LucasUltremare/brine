@@ -19,10 +19,12 @@ import {
   attentionFirst,
   CLI_LABEL,
   formatMem,
+  chipOf,
   phaseOf,
   sortSessions,
   type Session,
   type SessionMap,
+  plural,
 } from "../lib/sessions";
 import { AskBar } from "../components/ask-bar";
 import { Watermark } from "../lib/watermark";
@@ -166,7 +168,7 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
         {
           label: publishing ? "Publishing…" : "Publish branch",
           icon: "upload",
-          hint: ahead ? `push ${ahead} commit${ahead === 1 ? "" : "s"} to GitHub` : "push to GitHub",
+          hint: ahead ? `push ${plural(ahead, "commit")} to GitHub` : "push to GitHub",
           onSelect: publish,
         },
         {
@@ -319,9 +321,7 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
                   : ""}
               </span>
             ) : (
-              <>
-                {others.length} other session{others.length > 1 ? "s" : ""}
-              </>
+              <>{plural(others.length, "other session")}</>
             )}
             <span className="flex-1" />
             {others.slice(0, 4).map((s) => (
@@ -594,7 +594,7 @@ function NotRunning({ session, onError }: { session: Session; onError: (m: strin
           ? "Starting…"
           : session.status === "paused"
             ? "This session is paused: its processes are frozen."
-            : `This session is ${session.status}.`}
+            : `This session is ${chipOf(session).label.toLowerCase()}.`}
       </p>
       {session.error ? <p className="sub c-red max-w-md font-mono">{session.error}</p> : null}
       {action && !readOnly ? (

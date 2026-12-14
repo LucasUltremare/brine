@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { api, type AuditEntry, type Settings } from "./api";
 import { feed, useFeed, useFeedEvent } from "./feed";
+import { t } from "./i18n";
 import { ago, CLI_LABEL, type CLI } from "./sessions";
 
 export type MemoryKind = "decision" | "fix" | "fact" | "task" | "note";
@@ -145,20 +146,21 @@ export const SECRET_NOTE = "Don't paste passwords or keys. Brine removes what it
 export const FORGET_NOTE = "This is deleted from the file, not hidden.";
 
 /** "1 memory", "3 old memories". */
-export function countMemories(n: number, adj = ""): string {
-  return `${n} ${adj}${n === 1 ? "memory" : "memories"}`;
+export function countMemories(n: number, old = false): string {
+  if (old) return n === 1 ? `${n} old memory` : `${n} old memories`;
+  return n === 1 ? `${n} memory` : `${n} memories`;
 }
 
 /** Who wrote a memory, as a sentence part: "Codex", "you", "the Brine agent". */
 export function authorName(author: string): string {
-  if (author === "user") return "you";
+  if (author === "user") return t("you");
   if (author === "orchestrator") return "the Brine agent";
   if (author === "task") return "a task";
   if (author.startsWith("agent:")) {
     const cli = author.slice("agent:".length);
     return CLI_LABEL[cli as CLI] ?? (cli ? cli[0]!.toUpperCase() + cli.slice(1) : "an agent");
   }
-  return author || "someone";
+  return author || t("someone");
 }
 
 /** "written by Codex in session auth-fix, 12 days ago". */

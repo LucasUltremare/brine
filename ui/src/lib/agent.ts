@@ -87,6 +87,7 @@ export function useDigest(): { digest: Digest | null; reload: () => void } {
 
 /** Human words for an audit or approval action. */
 export const ACTION_LABEL: Record<string, string> = {
+  add_project: "Add project",
   create_session: "Start session",
   send_input: "Type into session",
   give_file: "Give a file to session",

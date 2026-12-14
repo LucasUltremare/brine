@@ -1,10 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app";
+import { language } from "./lib/i18n";
 import { applyTheme } from "./lib/prefs";
 import "./styles.css";
 
 applyTheme();
+document.documentElement.lang = language;
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");

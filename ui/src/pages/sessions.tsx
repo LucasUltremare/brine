@@ -1,5 +1,6 @@
 import { Cube, cn } from "../brand";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { t } from "../lib/i18n";
 import { api, type Usage } from "../lib/api";
 import { useFeed } from "../lib/feed";
 import { navigate, type Route, type View } from "../lib/router";
@@ -164,7 +165,7 @@ export function SessionsPage({ route, view, onError }: { route: Route; view: Vie
   const viewed = view.kind === "project" ? projects.find((p) => p.name === view.name) : undefined;
   const summary = loaded
     ? `${plural(inView.length, "session")} · ${running} live${waiting ? ` · ${waiting} waiting for you` : ""}`
-    : "loading…";
+    : t("loading…");
 
   return (
     <AppShell

@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { i18n } from "./i18n/plugin";
 
 // The bundle is embedded into the Go binary (internal/web).
 const outDir = resolve(import.meta.dirname, "../internal/web/ui");
@@ -23,7 +24,7 @@ function keepReadme(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), keepReadme()],
+  plugins: [i18n(), react(), tailwindcss(), keepReadme()],
   build: { outDir, emptyOutDir: true, sourcemap: false, chunkSizeWarningLimit: 900 },
   server: {
     // Dev: proxy the API to a running `brine up`, presenting the daemon's own

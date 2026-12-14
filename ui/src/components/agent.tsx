@@ -6,6 +6,7 @@ import { ACCESS, brineRunning, ruleFor, ruleSummary, stepLimit } from "../lib/ag
 import { api, type AgentInfo, type Approval, type AuditEntry, type Autonomy, type ProjectRule } from "../lib/api";
 import { dock } from "../lib/brine-dock";
 import { useFeed, useFeedEvent } from "../lib/feed";
+import { locale } from "../lib/i18n";
 import { useReadOnly } from "../lib/me";
 import { navigate } from "../lib/router";
 import { AGENT_PROJECT, ago, type Project } from "../lib/sessions";
@@ -345,7 +346,7 @@ function AuditLog({ onError }: { onError: (m: string) => void }) {
             <div className="flex items-baseline gap-2">
               <b className="text-[13px] font-medium text-[var(--t1)]">{ACTION_LABEL[e.action] ?? e.action}</b>
               <span className="trunc font-mono text-[11.5px] text-[var(--t2)]">{e.target}</span>
-              <span className="t4 ml-auto shrink-0 text-[11px]" title={new Date(e.at).toLocaleString()}>
+              <span className="t4 ml-auto shrink-0 text-[11px]" title={new Date(e.at).toLocaleString(locale)}>
                 {ago(e.at)}
               </span>
             </div>

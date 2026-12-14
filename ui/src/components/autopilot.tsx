@@ -13,7 +13,9 @@ import {
   UNDO_NOTE,
   windowText,
 } from "../lib/autopilot";
+import { locale } from "../lib/i18n";
 import { useReadOnly } from "../lib/me";
+import { plural } from "../lib/sessions";
 import { navigate } from "../lib/router";
 import { ConfirmSheet } from "./dialogs";
 import { Icon } from "./icons";
@@ -269,7 +271,7 @@ function PlanSheet({
             disabled={busy || !name || lines.length === 0 || lines.length > 50}
             onClick={save}
           >
-            {lines.length ? `Save ${lines.length} step${lines.length === 1 ? "" : "s"}` : "Save"}
+            {lines.length ? `Save ${plural(lines.length, "step")}` : "Save"}
           </button>
           <button type="button" className="btn ghost" onClick={onClose}>
             Cancel
@@ -364,7 +366,10 @@ function AwayCard({ digest, reload, onError }: { digest: Digest; reload: () => v
               const t = activityText(e);
               return (
                 <li key={e.id} className="flex items-baseline gap-3 px-1 py-1 text-[13px]">
-                  <span className="mono shrink-0 text-[11px] text-[var(--t4)]" title={new Date(e.at).toLocaleString()}>
+                  <span
+                    className="mono shrink-0 text-[11px] text-[var(--t4)]"
+                    title={new Date(e.at).toLocaleString(locale)}
+                  >
                     {clock(e.at)}
                   </span>
                   <span className="min-w-0 flex-1 break-words text-[var(--t2)]">

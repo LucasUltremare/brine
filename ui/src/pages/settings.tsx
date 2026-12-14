@@ -33,6 +33,7 @@ import {
   setMuted,
   testPush,
 } from "../lib/notify";
+import { locale } from "../lib/i18n";
 import { setPrefs, usePrefs, type Theme } from "../lib/prefs";
 import { navigate, SETTINGS_TABS, type Route, type SettingsTab } from "../lib/router";
 import { ago, AGENT_PROJECT, formatBytes, plural } from "../lib/sessions";
@@ -43,6 +44,7 @@ import { ConfirmSheet } from "../components/dialogs";
 import { FORGET_ALL_NOTE, forgetProjectNote, MemorySettingsView } from "../components/memory-parts";
 import { MenuButton } from "../components/menu";
 import { Icon, type IconName } from "../components/icons";
+import { LanguagePicker } from "../components/language";
 import { AppShell, PageTitle } from "../components/shell";
 import { Switch } from "../components/status";
 
@@ -74,7 +76,11 @@ const TABS: Record<SettingsTab, { label: string; icon: IconName; lead: string }>
     lead: "Where Brine can be reached from. Everything is off until you turn it on.",
   },
   storage: { label: "Storage", icon: "disk", lead: "What Brine keeps on this computer, and how to get space back." },
-  theme: { label: "Theme", icon: "palette", lead: "Saved on this device. Other paired devices keep their own look." },
+  theme: {
+    label: "Theme and language",
+    icon: "palette",
+    lead: "Saved on this device. Other paired devices keep their own.",
+  },
   updates: {
     label: "Updates",
     icon: "refresh",
@@ -1447,7 +1453,7 @@ function SaltbeTab({ onError }: { onError: (m: string) => void }) {
             <p className="sub max-w-[440px]">
               Check that Saltbe shows this same code, sign in with Google or GitHub, and allow it. This page continues
               by itself. The code works until{" "}
-              {new Date(st.device.expires_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.
+              {new Date(st.device.expires_at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}.
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               <a className="btn primary" href={st.device.url} target="_blank" rel="noopener noreferrer">
@@ -1515,6 +1521,17 @@ function ThemeTab() {
   const prefs = usePrefs();
   return (
     <>
+      <section className="card flex flex-wrap items-center gap-3 p-4">
+        <div className="min-w-0 flex-1 basis-60">
+          <p className="h3">Language</p>
+          <p className="sub mt-0.5 text-[12.5px]">
+            Brine's screens on this device. Automatic follows your browser. Messages from the CLIs, the terminal and the
+            brine command stay in English.
+          </p>
+        </div>
+        <LanguagePicker />
+      </section>
+
       <section className="card p-4">
         <p className="h3 mb-3">Appearance</p>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

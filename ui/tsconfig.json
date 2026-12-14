@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.react.json",
   "compilerOptions": { "types": ["vite/client"] },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "i18n", "vite.config.ts"]
 }

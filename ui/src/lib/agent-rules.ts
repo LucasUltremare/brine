@@ -1,5 +1,6 @@
 // Per-project rules for the Brine agent (enforced by the server, gate.go).
 import type { AgentInfo, ProjectAccess, ProjectRule } from "./api";
+import { t } from "./i18n";
 import type { SessionMap } from "./sessions";
 
 export const DEFAULT_RULE: ProjectRule = { sessions: "allow", max_running: 0 };
@@ -41,5 +42,5 @@ export function ruleSummary(rule: ProjectRule, running: number): string {
   if (rule.sessions === "never") return "not allowed";
   const ask = rule.sessions === "ask" ? "asks first" : "";
   const cap = rule.max_running > 0 ? `${running} of ${rule.max_running} running` : running ? `${running} running` : "";
-  return [ask, cap].filter(Boolean).join(" · ") || "allowed";
+  return [ask, cap].filter(Boolean).join(" · ") || t("allowed");
 }

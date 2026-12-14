@@ -4,8 +4,12 @@ import type { CLI } from "./sessions";
 
 export type Theme = "graphite" | "navy" | "light" | "oled";
 
+/** auto: what the browser or the system prefers. */
+export type Language = "auto" | "en" | "pt-BR";
+
 export interface Prefs {
   theme: Theme;
+  language: Language;
   termFontSize: number;
   /** A short chime when a session needs you or finishes. */
   sound: boolean;
@@ -24,6 +28,7 @@ const KEY = "brine.prefs";
 const desktop = typeof navigator !== "undefined" && navigator.userAgent.includes("BrineDesktop/");
 const DEFAULTS: Prefs = {
   theme: "graphite",
+  language: "auto",
   termFontSize: 13,
   sound: false,
   notify: desktop,
@@ -48,6 +53,7 @@ export function parsePrefs(raw: string | null): Prefs {
   if (!raw) return DEFAULTS;
   const p = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Prefs>) };
   if (!THEME_IDS.includes(p.theme)) p.theme = DEFAULTS.theme;
+  if (!["auto", "en", "pt-BR"].includes(p.language)) p.language = DEFAULTS.language;
   if (!TASK_CLIS.includes(p.taskCli)) p.taskCli = DEFAULTS.taskCli;
   return p;
 }
@@ -77,6 +83,17 @@ export function setPrefs(patch: Partial<Prefs>): void {
   }
   applyTheme(current);
   listeners.forEach((l) => l());
+}
+
+export function savedLanguage(): Language {
+  return current.language;
+}
+
+/** Changes the language and loads the page again: many texts are constants. */
+export function setLanguage(l: Language): void {
+  if (l === current.language) return;
+  setPrefs({ language: l });
+  location.reload();
 }
 
 export function usePrefs(): Prefs {

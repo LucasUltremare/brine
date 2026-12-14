@@ -1,3 +1,4 @@
+import { locale } from "../lib/i18n";
 import { modelLabel } from "../lib/models";
 import { Cube } from "../brand";
 import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -41,7 +42,7 @@ function AccountMark({ id, size = 30 }: { id: AccountID; size?: number }) {
 
 function since(iso?: string): string {
   if (!iso) return "";
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return new Date(iso).toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
 }
 
 /** The account cards (Settings → Accounts and the first-run guide). */

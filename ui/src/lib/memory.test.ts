@@ -62,7 +62,7 @@ describe("countMemories", () => {
   it("counts in English", () => {
     expect(countMemories(1)).toBe("1 memory");
     expect(countMemories(0)).toBe("0 memories");
-    expect(countMemories(3, "old ")).toBe("3 old memories");
+    expect(countMemories(3, true)).toBe("3 old memories");
   });
 });
 

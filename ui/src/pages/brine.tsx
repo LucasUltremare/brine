@@ -26,6 +26,7 @@ import { addChatFile, filesIn, pickFiles } from "../lib/files";
 import { dock, useDock } from "../lib/brine-dock";
 import { useFeed } from "../lib/feed";
 import { parseMarkdown, type Block, type Inline } from "../lib/markdown";
+import { locale, t } from "../lib/i18n";
 import { useReadOnly } from "../lib/me";
 import { navigate, type Route } from "../lib/router";
 import { AGENT_PROJECT, phaseOf, type Phase, type Session } from "../lib/sessions";
@@ -63,11 +64,11 @@ const touch = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)
 
 function ago(ms: number): string {
   const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 60) return "now";
+  if (s < 60) return t("now");
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
-  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(ms).toLocaleDateString(locale, { month: "short", day: "numeric" });
 }
 
 export function BrinePage({
@@ -335,6 +336,7 @@ export function ChatView({
         const r = await chatApi.send(text, threadId ?? undefined, threadId ? undefined : cli || undefined, paths);
         setDraft("");
         setFiles([]);
+        lastSent = { id: r.user.id, files: attached };
         if (!threadId) {
           primeThread(r.thread, [r.user, r.assistant]);
           onThread(r.thread.id);
@@ -390,11 +392,10 @@ export function ChatView({
                   m={m}
                   live={chat.running && i === chat.messages.length - 1}
                   onRetry={
-                    i === chat.messages.length - 1 && m.error && !readOnly
+                    i === chat.messages.length - 1 && m.error && !readOnly && filesOf(chat.messages[i - 1])
                       ? () => {
                           const q = chat.messages[i - 1];
-                          const t = q?.parts.find((p) => p.type === "text")?.text;
-                          if (t) void submit(t);
+                          void submit(q?.parts.find((p) => p.type === "text")?.text ?? "", filesOf(q));
                         }
                       : undefined
                   }
@@ -485,6 +486,15 @@ function Welcome({
       </div>
     </div>
   );
+}
+
+// The files of the last message, for Retry: Brine's copies are gone by then.
+let lastSent: { id: string; files: File[] } | null = null;
+
+/** The files to send again with a message; undefined when this page no longer has them. */
+function filesOf(m?: ChatMessage): File[] | undefined {
+  if (m && lastSent?.id === m.id) return lastSent.files;
+  return m?.parts.some((p) => p.type === "file") ? undefined : [];
 }
 
 function UserBubble({ m }: { m: ChatMessage }) {

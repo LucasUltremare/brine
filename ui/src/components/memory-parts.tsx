@@ -21,6 +21,7 @@ import {
   type MemoryStatus,
   type Source,
 } from "../lib/memory";
+import { language } from "../lib/i18n";
 import { navigate } from "../lib/router";
 import { formatBytes, plural } from "../lib/sessions";
 import { ConfirmSheet } from "./dialogs";
@@ -354,7 +355,7 @@ export function writeNotice(r: { duplicate?: boolean; redacted?: number; dropped
   const out: string[] = [];
   if (r.duplicate) out.push("The same memory was already there, so it was kept once.");
   if (r.redacted) out.push(`Brine removed ${plural(r.redacted, "thing")} that looked like a secret.`);
-  if (r.dropped) out.push(`${countMemories(r.dropped, "old ")} went to stay under the limits.`);
+  if (r.dropped) out.push(`${countMemories(r.dropped, true)} went to stay under the limits.`);
   return out.join(" ");
 }
 
@@ -595,7 +596,7 @@ export function MemorySettingsView({
               status ? (
                 <span>
                   {countMemories(status.total)} · {formatBytes(status.file_bytes)}
-                  {status.limits?.Total ? ` · at most ${status.limits.Total.toLocaleString("en")}` : ""}
+                  {status.limits?.Total ? ` · at most ${status.limits.Total.toLocaleString(language)}` : ""}
                 </span>
               ) : (
                 "…"

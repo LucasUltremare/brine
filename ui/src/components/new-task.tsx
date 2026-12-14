@@ -4,6 +4,7 @@ import { useAccounts } from "../lib/accounts";
 import { api } from "../lib/api";
 import { setPrefs, TASK_CLIS, usePrefs } from "../lib/prefs";
 import { navigate } from "../lib/router";
+import { t } from "../lib/i18n";
 import { AGENT_PROJECT, CLI_LABEL, type CLI, type Project } from "../lib/sessions";
 import { CLI_COLOR } from "./cli-cube";
 import { Icon } from "./icons";
@@ -13,7 +14,7 @@ import { Field, Sheet } from "./sheet";
 export const TIME_LIMITS = [15, 30, 60, 120, 240, 480] as const;
 
 export function limitLabel(min: number): string {
-  return min < 60 ? `${min} minutes` : min === 60 ? "1 hour" : `${min / 60} hours`;
+  return min < 60 ? `${min} minutes` : min === 60 ? t("1 hour") : `${min / 60} hours`;
 }
 
 /** Write a task and leave: it runs in its own session and comes back for review. */

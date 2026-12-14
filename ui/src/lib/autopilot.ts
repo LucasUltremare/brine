@@ -1,5 +1,6 @@
 // Autopilot: the plan, the "While you were away" digest and Undo. Pure helpers.
 import type { Digest, DigestEntry, Plan, PlanStep, StepIn } from "./api";
+import { t } from "./i18n";
 
 export const PLAN_STEPS_MAX = 50;
 export const STEP_TEXT_MAX = 300;
@@ -67,9 +68,9 @@ export function stepStatus(s: PlanStep, now = Date.now()): string {
     case "blocked":
       return s.note ? `Needs you: ${s.note}` : "Needs you";
     case "done":
-      return "done";
+      return t("done");
     default:
-      return "not started";
+      return t("not started");
   }
 }
 
@@ -93,7 +94,7 @@ const failed = (e: DigestEntry) => /failed|refused/.test(e.outcome);
 
 /** One activity line, in words: the lead and the quieter detail after it. Plain text, never HTML. */
 export function activityText(e: DigestEntry): { text: string; detail: string } {
-  const by = e.actor.startsWith("user") ? "you" : "";
+  const by = e.actor.startsWith("user") ? t("you") : "";
   const parts: string[] = [];
   let text: string;
   switch (e.kind) {
@@ -126,8 +127,8 @@ export function activityText(e: DigestEntry): { text: string; detail: string } {
   }
   if (e.step && e.kind !== "plan") parts.push(`plan step ${e.step}`);
   if (by) parts.push(`by ${by}`);
-  if (failed(e)) parts.push("failed");
-  if (e.undone) parts.push("undone");
+  if (failed(e)) parts.push(t("failed"));
+  if (e.undone) parts.push(t("undone"));
   return { text, detail: parts.join(" · ") };
 }
 
