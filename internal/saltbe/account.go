@@ -1,8 +1,16 @@
 // Package saltbe is the optional Saltbe account. Brine never needs it on your
 // own computer: it is only for services hosted by Saltbe.
-// Accounts live in Saltbe Core's auth service (Better Auth with its OAuth 2 /
-// OIDC provider); Brine is a public client that signs in with the browser,
-// PKCE (S256) and a redirect back to its own loopback address.
+//
+// Brine is a public OAuth 2.0 / OpenID Connect client of Saltbe's auth
+// service (no client secret). It finds the endpoints with OpenID Connect
+// Discovery and signs in with the browser: authorization code, PKCE (S256)
+// and state, with the redirect to a one-shot listener on 127.0.0.1 and a
+// port chosen by the system (RFC 8252). The person picks how to sign in
+// (Google or GitHub) on the service's own page.
+//
+// Access tokens are JWTs checked against the service's key set (ES256 only).
+// Refresh tokens rotate: each refresh stores the new one, and refreshes run
+// one at a time. Tokens are kept in the vault, never in settings or logs.
 //
 // The service is reached only when the owner turns this on and signs in.
 // Nothing about sessions, projects or devices is ever sent.
@@ -10,8 +18,10 @@ package saltbe
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,15 +35,12 @@ import (
 	"time"
 )
 
-// Endpoint paths of Better Auth's OIDC provider plugin.
-const (
-	AuthorizePath = "/api/auth/oauth2/authorize"
-	TokenPath     = "/api/auth/oauth2/token"
-	UserinfoPath  = "/api/auth/oauth2/userinfo"
-)
+// DefaultClientID is Brine's public client id when BRINE_SALTBE_CLIENT_ID
+// does not set another one. A client id is not a secret.
+const DefaultClientID = "brine"
 
-// ClientID is Brine's public client id at Saltbe (no secret: PKCE instead).
-const ClientID = "brine"
+// CallbackPath is the path of the loopback redirect.
+const CallbackPath = "/callback"
 
 // Profile is what Brine keeps about the signed-in account.
 type Profile struct {
@@ -44,8 +51,9 @@ type Profile struct {
 	SignedIn time.Time `json:"signed_in"`
 }
 
-// Secrets stores the tokens (the vault).
+// Secrets stores the tokens (the vault). Get fails when there is no value.
 type Secrets interface {
+	Get(ctx context.Context, name string) ([]byte, error)
 	Put(ctx context.Context, name string, plaintext []byte) error
 	Delete(ctx context.Context, name string) error
 }
@@ -60,30 +68,53 @@ const (
 	secretTokens = "saltbe.tokens"
 	settingKey   = "saltbe.profile"
 	stateTTL     = 10 * time.Minute
+	maxPending   = 5
+	// refreshMargin renews an access token this long before it expires.
+	refreshMargin = time.Minute
 )
 
 // Errors.
 var (
-	ErrOff      = errors.New("the Saltbe account is turned off on this Brine")
-	ErrBadState = errors.New("this sign-in link expired or was already used; start again")
+	ErrOff        = errors.New("the Saltbe account is turned off on this Brine")
+	ErrBadState   = errors.New("this sign-in link expired or was already used; start again")
+	ErrCancelled  = errors.New("the Saltbe sign-in was cancelled")
+	ErrSignedOut  = errors.New("not signed in to Saltbe")
+	ErrNotRevoked = errors.New("saltbe: signed out on this computer, but the service did not confirm the sign-out")
 )
 
 // Account signs in and out. Safe for concurrent use.
 type Account struct {
 	// Issuer is Saltbe's auth service (BRINE_SALTBE_URL). Empty or "off": no
-	// account; this is the default until Saltbe Core's auth service ships.
-	Issuer   string
+	// account; this is the default.
+	Issuer string
+	// ClientID is Brine's public client id (BRINE_SALTBE_CLIENT_ID); empty
+	// means DefaultClientID.
+	ClientID string
 	Secrets  Secrets
 	Settings Settings
 	HTTP     *http.Client
 
 	mu      sync.Mutex
-	pending map[string]pending
+	pending map[string]*pending
+
+	metaMu sync.Mutex
+	meta   *metadata
+	metaAt time.Time
+
+	jwksMu sync.Mutex
+	jwks   map[string]*ecdsa.PublicKey
+	jwksAt time.Time
+
+	// tokenMu serializes everything that reads and replaces the stored
+	// tokens: a rotating refresh token must never be sent twice.
+	tokenMu sync.Mutex
+
+	now func() time.Time // tests
 }
 
 type pending struct {
 	verifier, redirect string
-	exp                time.Time
+	stop               func()
 }
 
 // Enabled reports whether an account service is configured.
@@ -92,7 +123,7 @@ func (a *Account) Enabled() bool {
 }
 
 // ValidIssuer accepts https URLs, and http only on a loopback host (tests and
-// local development of Saltbe Core).
+// local development of the auth service).
 func ValidIssuer(s string) error {
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
@@ -109,58 +140,173 @@ func ValidIssuer(s string) error {
 
 func (a *Account) base() string { return strings.TrimRight(a.Issuer, "/") }
 
+func (a *Account) clientID() string {
+	if a.ClientID != "" {
+		return a.ClientID
+	}
+	return DefaultClientID
+}
+
+func (a *Account) clock() time.Time {
+	if a.now != nil {
+		return a.now()
+	}
+	return time.Now()
+}
+
 func random(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// Begin starts a sign-in and returns the URL to open in the browser.
-// redirect must be Brine's own loopback callback.
-func (a *Account) Begin(redirect string) (string, error) {
+// isLoopbackURL reports whether s is an http URL on this computer.
+func isLoopbackURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "http" || u.User != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// Begin starts a sign-in and returns the URL to open in the browser. It
+// listens on 127.0.0.1 (a port the system picks) for the redirect, for ten
+// minutes at most. When the redirect comes, done is called with the result
+// and the browser is sent to back (Brine's own page on this computer) with
+// ?saltbe=ok, failed or cancelled.
+func (a *Account) Begin(ctx context.Context, back string, done func(Profile, error)) (string, error) {
 	if !a.Enabled() {
 		return "", ErrOff
 	}
-	ru, err := url.Parse(redirect)
-	if err != nil || ru.Scheme != "http" || net.ParseIP(ru.Hostname()) == nil || !net.ParseIP(ru.Hostname()).IsLoopback() {
-		return "", fmt.Errorf("saltbe: the redirect must be a loopback address")
+	if !isLoopbackURL(back) {
+		return "", errors.New("saltbe: the page to come back to must be on this computer")
 	}
+	m, err := a.discover(ctx)
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	if len(a.pending) >= maxPending {
+		a.mu.Unlock()
+		return "", errors.New("saltbe: too many sign-ins in progress; wait a few minutes")
+	}
+	a.mu.Unlock()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	host := ln.Addr().String()
+	redirect := "http://" + host + CallbackPath
 	state, verifier := random(24), random(48)
-	sum := sha256.Sum256([]byte(verifier))
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: a.callback(host, state, back, done)}
+	var once sync.Once
+	var timer *time.Timer
+	stop := func() {
+		once.Do(func() {
+			if timer != nil {
+				timer.Stop()
+			}
+			go func() {
+				c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = srv.Shutdown(c)
+			}()
+		})
+	}
 	a.mu.Lock()
 	if a.pending == nil {
-		a.pending = map[string]pending{}
+		a.pending = map[string]*pending{}
 	}
-	now := time.Now()
-	for k, p := range a.pending {
-		if now.After(p.exp) {
-			delete(a.pending, k)
-		}
-	}
-	if len(a.pending) >= 20 {
-		a.mu.Unlock()
-		return "", errors.New("saltbe: too many sign-ins in progress")
-	}
-	a.pending[state] = pending{verifier: verifier, redirect: redirect, exp: now.Add(stateTTL)}
+	a.pending[state] = &pending{verifier: verifier, redirect: redirect, stop: stop}
+	timer = time.AfterFunc(stateTTL, func() {
+		a.take(state)
+		stop()
+	})
 	a.mu.Unlock()
-	q := url.Values{
-		"response_type":         {"code"},
-		"client_id":             {ClientID},
-		"redirect_uri":          {redirect},
-		"scope":                 {"openid email profile"},
-		"state":                 {state},
-		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
-		"code_challenge_method": {"S256"},
+	go func() { _ = srv.Serve(ln) }()
+
+	sum := sha256.Sum256([]byte(verifier))
+	au, err := url.Parse(m.Authorization)
+	if err != nil {
+		stop()
+		return "", err
 	}
-	return a.base() + AuthorizePath + "?" + q.Encode(), nil
+	q := au.Query()
+	q.Set("response_type", "code")
+	q.Set("client_id", a.clientID())
+	q.Set("redirect_uri", redirect)
+	q.Set("scope", "openid email profile offline_access")
+	q.Set("state", state)
+	q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(sum[:]))
+	q.Set("code_challenge_method", "S256")
+	au.RawQuery = q.Encode()
+	return au.String(), nil
 }
 
-type tokens struct {
+// take removes and returns a pending sign-in (each state is used once).
+func (a *Account) take(state string) (*pending, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p, ok := a.pending[state]
+	delete(a.pending, state)
+	return p, ok
+}
+
+// callback serves the loopback redirect of one sign-in.
+func (a *Account) callback(host, state, back string, done func(Profile, error)) http.Handler {
+	finish := func(w http.ResponseWriter, r *http.Request, p Profile, err error) {
+		if done != nil {
+			done(p, err)
+		}
+		result := "ok"
+		switch {
+		case errors.Is(err, ErrCancelled):
+			result = "cancelled"
+		case err != nil:
+			result = "failed"
+		}
+		http.Redirect(w, r, back+"?saltbe="+result, http.StatusSeeOther)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if r.Method != http.MethodGet || r.URL.Path != CallbackPath || r.Host != host {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		// A wrong state is ignored: it cannot end the real sign-in.
+		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
+			http.Error(w, "This is not the sign-in Brine is waiting for. Start again from Brine.", http.StatusBadRequest)
+			return
+		}
+		if q.Get("error") != "" {
+			if p, ok := a.take(state); ok {
+				p.stop()
+			}
+			finish(w, r, Profile{}, ErrCancelled)
+			return
+		}
+		p, err := a.Finish(r.Context(), state, q.Get("code"))
+		finish(w, r, p, err)
+	})
+}
+
+type tokenResponse struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token,omitempty"`
-	IDToken      string `json:"id_token,omitempty"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int    `json:"expires_in"`
+}
+
+// stored is what the vault keeps. Older versions stored the raw token
+// response; it reads as an expired access token with its refresh token.
+type stored struct {
+	Access  string    `json:"access_token"`
+	Refresh string    `json:"refresh_token,omitempty"`
+	Expiry  time.Time `json:"expires_at"`
 }
 
 func (a *Account) client() *http.Client {
@@ -169,6 +315,11 @@ func (a *Account) client() *http.Client {
 	}
 	return &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
+
+// oauthError is an error answer of the token or revocation endpoint.
+type oauthError struct{ Code, Desc string }
+
+func (e *oauthError) Error() string { return strings.TrimSpace("saltbe: " + e.Code + " " + e.Desc) }
 
 func readJSON(resp *http.Response, v any) error {
 	defer resp.Body.Close()
@@ -183,56 +334,79 @@ func readJSON(resp *http.Response, v any) error {
 		}
 		_ = json.Unmarshal(b, &e)
 		if e.Error != "" {
-			return fmt.Errorf("saltbe: %s %s", e.Error, e.Desc)
+			return &oauthError{Code: e.Error, Desc: e.Desc}
 		}
 		return fmt.Errorf("saltbe answered %s", resp.Status)
+	}
+	if v == nil {
+		return nil
 	}
 	return json.Unmarshal(b, v)
 }
 
-// Finish completes a sign-in with the code from the redirect, stores the
-// tokens in the vault and returns the profile.
-func (a *Account) Finish(ctx context.Context, state, code string) (Profile, error) {
-	if !a.Enabled() {
-		return Profile{}, ErrOff
-	}
-	a.mu.Lock()
-	p, ok := a.pending[state]
-	delete(a.pending, state) // single use, even when it fails
-	a.mu.Unlock()
-	if !ok || time.Now().After(p.exp) || code == "" {
-		return Profile{}, ErrBadState
-	}
-	form := url.Values{
-		"grant_type":    {"authorization_code"},
-		"code":          {code},
-		"redirect_uri":  {p.redirect},
-		"client_id":     {ClientID},
-		"code_verifier": {p.verifier},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.base()+TokenPath, strings.NewReader(form.Encode()))
+func (a *Account) postForm(ctx context.Context, endpoint string, form url.Values, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return Profile{}, err
+		return err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	resp, err := a.client().Do(req)
 	if err != nil {
-		return Profile{}, err
+		return err
 	}
-	var t tokens
-	if err := readJSON(resp, &t); err != nil {
-		return Profile{}, err
-	}
+	return readJSON(resp, v)
+}
+
+func (t tokenResponse) check() error {
 	if t.AccessToken == "" || !strings.EqualFold(t.TokenType, "bearer") {
-		return Profile{}, errors.New("saltbe: no access token in the answer")
+		return errors.New("saltbe: no access token in the answer")
 	}
-	prof, err := a.userinfo(ctx, t.AccessToken)
+	return nil
+}
+
+// Finish completes a sign-in with the code from the redirect, checks the
+// access token, stores the tokens in the vault and returns the profile.
+func (a *Account) Finish(ctx context.Context, state, code string) (Profile, error) {
+	if !a.Enabled() {
+		return Profile{}, ErrOff
+	}
+	p, ok := a.take(state) // single use, even when it fails
+	if !ok {
+		return Profile{}, ErrBadState
+	}
+	p.stop()
+	if code == "" {
+		return Profile{}, ErrBadState
+	}
+	m, err := a.discover(ctx)
 	if err != nil {
 		return Profile{}, err
 	}
-	raw, _ := json.Marshal(t)
-	if err := a.Secrets.Put(ctx, secretTokens, raw); err != nil {
+	var t tokenResponse
+	if err := a.postForm(ctx, m.Token, url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {p.redirect},
+		"client_id":     {a.clientID()},
+		"code_verifier": {p.verifier},
+	}, &t); err != nil {
+		return Profile{}, err
+	}
+	if err := t.check(); err != nil {
+		return Profile{}, err
+	}
+	c, err := a.verify(ctx, m, t.AccessToken)
+	if err != nil {
+		return Profile{}, err
+	}
+	prof, err := a.userinfo(ctx, m, t.AccessToken)
+	if err != nil {
+		return Profile{}, err
+	}
+	a.tokenMu.Lock()
+	defer a.tokenMu.Unlock()
+	if err := a.save(ctx, stored{Access: t.AccessToken, Refresh: t.RefreshToken, Expiry: c.expiry()}); err != nil {
 		return Profile{}, err
 	}
 	prof.SignedIn = time.Now().UTC()
@@ -243,8 +417,8 @@ func (a *Account) Finish(ctx context.Context, state, code string) (Profile, erro
 	return prof, nil
 }
 
-func (a *Account) userinfo(ctx context.Context, access string) (Profile, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.base()+UserinfoPath, nil)
+func (a *Account) userinfo(ctx context.Context, m *metadata, access string) (Profile, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.Userinfo, nil)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -271,6 +445,104 @@ func (a *Account) userinfo(ctx context.Context, access string) (Profile, error) 
 	return Profile{Email: u.Email, Name: u.Name, Plan: u.Plan}, nil
 }
 
+func (a *Account) save(ctx context.Context, t stored) error {
+	raw, _ := json.Marshal(t)
+	return a.Secrets.Put(ctx, secretTokens, raw)
+}
+
+func (a *Account) load(ctx context.Context) (stored, bool) {
+	if a.Secrets == nil {
+		return stored{}, false
+	}
+	raw, err := a.Secrets.Get(ctx, secretTokens)
+	if err != nil || len(raw) == 0 {
+		return stored{}, false
+	}
+	var t stored
+	if json.Unmarshal(raw, &t) != nil || (t.Access == "" && t.Refresh == "") {
+		return stored{}, false
+	}
+	return t, true
+}
+
+// forget deletes the tokens and the profile on this computer.
+func (a *Account) forget(ctx context.Context) error {
+	if a.Secrets != nil {
+		if err := a.Secrets.Delete(ctx, secretTokens); err != nil {
+			return err
+		}
+	}
+	if a.Settings != nil {
+		return a.Settings.SetSetting(ctx, settingKey, "")
+	}
+	return nil
+}
+
+// AccessToken returns a valid access token, refreshing it when it is about
+// to expire. Refreshes run one at a time: callers that wait get the token
+// the first one stored. When the service refuses the refresh token the
+// account is signed out on this computer and ErrSignedOut is returned.
+func (a *Account) AccessToken(ctx context.Context) (string, error) {
+	if !a.Enabled() {
+		return "", ErrOff
+	}
+	a.tokenMu.Lock()
+	defer a.tokenMu.Unlock()
+	t, ok := a.load(ctx)
+	if !ok {
+		return "", ErrSignedOut
+	}
+	if t.Access != "" && a.clock().Add(refreshMargin).Before(t.Expiry) {
+		return t.Access, nil
+	}
+	if t.Refresh == "" {
+		_ = a.forget(ctx)
+		return "", ErrSignedOut
+	}
+	m, err := a.discover(ctx)
+	if err != nil {
+		return "", err
+	}
+	var r tokenResponse
+	err = a.postForm(ctx, m.Token, url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {t.Refresh},
+		"client_id":     {a.clientID()},
+	}, &r)
+	var oe *oauthError
+	if errors.As(err, &oe) && (oe.Code == "invalid_grant" || oe.Code == "invalid_client" || oe.Code == "unauthorized_client") {
+		_ = a.forget(ctx)
+		return "", fmt.Errorf("%w: %w", ErrSignedOut, err)
+	}
+	if err != nil {
+		return "", err
+	}
+	// The old refresh token is spent now: keep the new one whatever happens.
+	if r.RefreshToken != "" {
+		t.Refresh = r.RefreshToken
+	}
+	t.Access, t.Expiry = "", time.Time{}
+	if err := r.check(); err != nil {
+		_ = a.save(ctx, t)
+		return "", err
+	}
+	c, err := a.verify(ctx, m, r.AccessToken)
+	if errors.Is(err, ErrInvalidToken) {
+		// The service handed out a token that does not check out: stop here.
+		_ = a.forget(ctx)
+		return "", fmt.Errorf("%w: %w", ErrSignedOut, err)
+	}
+	if err != nil {
+		_ = a.save(ctx, t)
+		return "", err
+	}
+	t.Access, t.Expiry = r.AccessToken, c.expiry()
+	if err := a.save(ctx, t); err != nil {
+		return "", err
+	}
+	return t.Access, nil
+}
+
 // Profile returns the signed-in account, if any.
 func (a *Account) Profile(ctx context.Context) (Profile, bool) {
 	if a == nil || a.Settings == nil {
@@ -287,13 +559,48 @@ func (a *Account) Profile(ctx context.Context) (Profile, bool) {
 	return p, true
 }
 
-// SignOut forgets the account on this Brine (tokens and profile).
+// SignOut revokes the tokens at the service (RFC 7009) and forgets the
+// account on this computer (tokens and profile). The local tokens are
+// deleted even when the service cannot be reached; then the error wraps
+// ErrNotRevoked.
 func (a *Account) SignOut(ctx context.Context) error {
-	if a == nil || a.Settings == nil {
+	if a == nil {
 		return nil
 	}
-	if a.Secrets != nil {
-		_ = a.Secrets.Delete(ctx, secretTokens)
+	a.tokenMu.Lock()
+	defer a.tokenMu.Unlock()
+	var revokeErr error
+	if t, ok := a.load(ctx); ok && a.Enabled() {
+		revokeErr = a.revoke(ctx, t)
 	}
-	return a.Settings.SetSetting(ctx, settingKey, "")
+	if err := a.forget(ctx); err != nil {
+		return err
+	}
+	if revokeErr != nil {
+		return fmt.Errorf("%w: %w", ErrNotRevoked, revokeErr)
+	}
+	return nil
+}
+
+func (a *Account) revoke(ctx context.Context, t stored) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	m, err := a.discover(ctx)
+	if err != nil {
+		return err
+	}
+	if m.Revocation == "" {
+		return errors.New("saltbe: the service has no revocation endpoint")
+	}
+	// Revoking the refresh token ends the whole grant (RFC 7009, section 2.1),
+	// access tokens included; the access token is sent only when it is alone.
+	token, hint := t.Refresh, "refresh_token"
+	if token == "" {
+		token, hint = t.Access, "access_token"
+	}
+	return a.postForm(ctx, m.Revocation, url.Values{
+		"token":           {token},
+		"token_type_hint": {hint},
+		"client_id":       {a.clientID()},
+	}, nil)
 }

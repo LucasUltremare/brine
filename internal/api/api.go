@@ -183,7 +183,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/projects/{id}/task-push", s.putTaskPush)
 	mux.HandleFunc("GET /api/v1/saltbe", s.getSaltbe)
 	mux.HandleFunc("POST /api/v1/saltbe/sign-in", s.saltbeSignIn)
-	mux.HandleFunc("GET /api/v1/saltbe/callback", s.saltbeCallback)
 	mux.HandleFunc("POST /api/v1/saltbe/sign-out", s.saltbeSignOut)
 	return limitBody(mux)
 }

@@ -5,19 +5,19 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/url"
 
 	"github.com/LucasUltremare/brine/internal/saltbe"
 	"github.com/LucasUltremare/brine/internal/session"
 )
 
 // CloudAccount is an optional hosted account: Brine signs in to it over
-// HTTP (OAuth) and asks it for the plan. Brine never needs it; the one
-// implementation is saltbe.Account, a plain HTTP client.
+// HTTP (OAuth 2.0 / OpenID Connect) and asks it for the plan. Brine never
+// needs it; the one implementation is saltbe.Account, a plain HTTP client.
+// The browser comes back to the account's own loopback listener, not to
+// this server; done is called from there.
 type CloudAccount interface {
 	Enabled() bool
-	Begin(redirect string) (link string, err error)
-	Finish(ctx context.Context, state, code string) (saltbe.Profile, error)
+	Begin(ctx context.Context, back string, done func(saltbe.Profile, error)) (link string, err error)
 	Profile(ctx context.Context) (saltbe.Profile, bool)
 	SignOut(ctx context.Context) error
 }
@@ -59,7 +59,19 @@ func (s *Server) saltbeSignIn(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		host = s.Listen // the Unix socket (brine CLI): use the web address
 	}
-	link, err := s.cloud().Begin("http://" + host + "/api/v1/saltbe/callback")
+	link, err := s.cloud().Begin(r.Context(), "http://"+host+"/settings/account", func(p saltbe.Profile, err error) {
+		switch {
+		case errors.Is(err, saltbe.ErrCancelled):
+			return
+		case err != nil:
+			s.log("saltbe sign-in failed", "err", err)
+			return
+		}
+		s.log("signed in to Saltbe", "plan", p.Plan)
+		if s.Hub != nil {
+			s.Hub.Publish("saltbe.changed", map[string]any{"signed_in": true})
+		}
+	})
 	if err != nil {
 		writeErr(w, errors.Join(session.ErrBadRequest, err))
 		return
@@ -67,36 +79,15 @@ func (s *Server) saltbeSignIn(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"url": link})
 }
 
-func (s *Server) saltbeCallback(w http.ResponseWriter, r *http.Request) {
-	if _, ok := loopbackHost(r); !ok {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	q := r.URL.Query()
-	back := "/settings/account"
-	if e := q.Get("error"); e != "" {
-		http.Redirect(w, r, back+"?saltbe="+url.QueryEscape("cancelled"), http.StatusSeeOther)
-		return
-	}
-	p, err := s.cloud().Finish(r.Context(), q.Get("state"), q.Get("code"))
-	if err != nil {
-		s.log("saltbe sign-in failed", "err", err)
-		http.Redirect(w, r, back+"?saltbe=failed", http.StatusSeeOther)
-		return
-	}
-	s.log("signed in to Saltbe", "plan", p.Plan)
-	if s.Hub != nil {
-		s.Hub.Publish("saltbe.changed", map[string]any{"signed_in": true})
-	}
-	http.Redirect(w, r, back+"?saltbe=ok", http.StatusSeeOther)
-}
-
 func (s *Server) saltbeSignOut(w http.ResponseWriter, r *http.Request) {
 	if !IdentityFrom(r.Context()).Owner {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the computer running Brine can sign out of Saltbe"})
 		return
 	}
-	if err := s.cloud().SignOut(r.Context()); err != nil {
+	if err := s.cloud().SignOut(r.Context()); errors.Is(err, saltbe.ErrNotRevoked) {
+		// Signed out here all the same; the tokens are gone from this computer.
+		s.log("saltbe sign-out: the service did not confirm", "err", err)
+	} else if err != nil {
 		writeErr(w, err)
 		return
 	}

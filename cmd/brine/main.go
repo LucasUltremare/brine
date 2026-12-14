@@ -451,8 +451,10 @@ func up(args []string) error {
 	apiSrv := &api.Server{M: m, Hub: hub, Info: info, Version: version, Image: *image, Listen: *listen, Log: log,
 		Auth: auth, VaultWhere: vlt.Where, DataDir: data, Accounts: accts,
 		Orch: orchestrator, Tokens: tokens, MCPURL: mcpURL, Push: push,
-		// The Saltbe account is off unless BRINE_SALTBE_URL names Saltbe's auth service.
-		Saltbe: &saltbe.Account{Issuer: os.Getenv("BRINE_SALTBE_URL"), Secrets: vlt, Settings: st},
+		// The Saltbe account is off unless BRINE_SALTBE_URL names Saltbe's auth
+		// service (the OpenID Connect issuer). BRINE_SALTBE_CLIENT_ID overrides
+		// Brine's public client id.
+		Saltbe: &saltbe.Account{Issuer: os.Getenv("BRINE_SALTBE_URL"), ClientID: os.Getenv("BRINE_SALTBE_CLIENT_ID"), Secrets: vlt, Settings: st},
 		Chat:   &chat.Service{St: st, M: m, Hub: hub, Log: log},
 		GitHub: githubRepos,
 		Tasks:  scheduler,

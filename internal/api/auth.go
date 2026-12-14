@@ -261,11 +261,6 @@ func (a *Auth) Wrap(api, ui http.Handler) http.Handler {
 		case r.URL.Path == "/api/v1/pair" && r.Method == http.MethodPost:
 			a.redeem(w, r)
 			return
-		case r.URL.Path == "/api/v1/saltbe/callback" && r.Method == http.MethodGet:
-			// The redirect back from Saltbe carries no cookie (SameSite=Strict on
-			// a cross-site navigation); the single-use state authenticates it.
-			api.ServeHTTP(w, r)
-			return
 		case r.URL.Path == "/api/v1/ping" && r.Method == http.MethodGet:
 			writeJSON(w, 200, map[string]any{"brine": true, "instance": a.Instance})
 			return
