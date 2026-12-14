@@ -1,0 +1,65 @@
+# Changelog
+
+Brine's notable changes. Versions are tagged when a release is made; until then the next
+version is listed as unreleased.
+
+## 0.3.0 (unreleased)
+
+### Memory (v0.3)
+
+Design: [docs/memory-design.md](docs/memory-design.md).
+
+- Brine remembers what sessions did, decided and fixed: short notes kept per project in
+  `memory.db` on this computer, connected to each other (same file, same error, same
+  task) and searchable offline.
+- MCP tools for every CLI (Claude Code, Codex, Gemini) and for the orchestrator; finished
+  and discarded tasks leave a note.
+- Secrets are removed before anything is stored, both by pattern and by value (vault
+  values, the MCP token and the UI token).
+- API under `/api/v1/memory`, the Memory page and Settings → Memory.
+- Off by default (`memory.enabled`). Off, no database is opened or created and Brine
+  behaves as before.
+
+### Repository watcher (new)
+
+Design: [docs/watch-design.md](docs/watch-design.md).
+
+- Brine can check each project's remote (GitHub) every so often and tell you about new
+  commits on the default branch, on the branches your sessions work on, and on branch
+  patterns you choose (for example `release/*`). It also reports new and deleted
+  followed branches.
+- Read only: one `git ls-remote origin` per project. Nothing is fetched, no ref is written,
+  and session clones are never opened, so it cannot change a session's work.
+- Settings → Remotes, or `PATCH /api/v1/settings {"watch": {...}}`: `enabled`,
+  `interval_minutes` (5 to 1440, default 15) and `branches`. `GET /api/v1/watch` shows
+  what it saw; `POST /api/v1/watch/check` checks now.
+- News goes out as `repo.updated` events. New commits on a project's default branch also
+  send a push notification.
+- Off by default (`watch.enabled`). Off, it runs no git and contacts no remote.
+
+### Tasks (v0.2)
+
+Design: [docs/tasks-design.md](docs/tasks-design.md).
+
+- Send a task and come back to review it: a scheduler, a diff, approve, ask for changes or
+  discard, progress notes, the Tasks UI, API, events, MCP tools and push notifications.
+- Merge branches, push to main and release with one approval. New commits are scanned
+  with gitleaks before any push.
+
+### Other changes
+
+- Updates work while the Brine repository is private: when GitHub answers 404, a release
+  install reads the release with your GitHub sign-in (Settings → Accounts), in a container
+  of its own. The checksum is checked as before.
+- The secret scan before a push covers the commits GitHub does not have yet. A finding in
+  a commit that is already there no longer blocks every later push.
+- Claude: choose the model (sessions start on Opus with a subscription); a turn that ends
+  on an API error needs the user.
+- Rootful runtimes: root's git can clone repositories owned by uid 1000; the Brine agent
+  reaches the MCP endpoint under rootful Podman.
+- The audit log records what people do; a trashed session's name is freed.
+- Fixed: git config including itself after an in-place update.
+
+## 0.1.4 and earlier
+
+See the [releases](https://github.com/LucasUltremare/brine/releases).

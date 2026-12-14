@@ -1,0 +1,9 @@
+{
+  "hooksConfig": { "enabled": true },
+  "hooks": {
+    "BeforeAgent": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "brine-launch event gemini" }] }],
+    "BeforeTool": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "brine-launch event gemini" }] }],
+    "AfterAgent": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "brine-launch event gemini" }] }],
+    "Notification": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "brine-launch event gemini" }] }]
+  }
+}

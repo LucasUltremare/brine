@@ -1,0 +1,44 @@
+/*
+ * Brand tokens (Tailwind v4), copied from the Saltbe family. Imported by
+ * ../styles.css right after "tailwindcss".
+ */
+@theme {
+  --font-sans: var(--font-sora), ui-sans-serif, system-ui, sans-serif;
+
+  /* Base: navy */
+  --color-navy-950: #050d1b;
+  --color-navy-900: #0a1a31;
+  --color-navy-800: #112647;
+  --color-navy-700: #1a365f;
+  --color-navy-600: #254a7d;
+  --color-navy-500: #3b6199;
+  --color-navy-400: #6584b5;
+  --color-navy-300: #94aacd;
+
+  /* Base: ice blue */
+  --color-ice-50: #f4fafd;
+  --color-ice-100: #e6f4fb;
+  --color-ice-200: #cfe9f6;
+  --color-ice-300: #addaf0;
+  --color-ice-400: #82c5e6;
+  --color-ice-500: #55aed9;
+
+  /* Accent: orange */
+  --color-accent-300: #ffb27a;
+  --color-accent-400: #ff944a;
+  --color-accent-500: #ff7a1a;
+  --color-accent-600: #e5650a;
+  --color-accent-700: #bf5206;
+
+  /* Product cube colours (the Saltbe family's colours) */
+  --color-keeper: #f5b83d;
+  --color-scan: #22c3ee;
+  --color-guard: #a78bfa;
+  --color-brine: #34d399;
+
+  /* Feedback */
+  --color-danger: #f87171;
+  --color-success: #34d399;
+
+  --radius-card: 1rem;
+}

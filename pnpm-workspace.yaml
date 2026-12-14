@@ -1,0 +1,3 @@
+packages:
+  - "ui"
+  # The desktop app installs on its own (Electron is large): see desktop/README.md.

@@ -1,0 +1,488 @@
+import type { Changes, CLI, Folder, Project, Session } from "./sessions";
+import type {
+  Hit,
+  Memory,
+  MemoryBrief,
+  MemoryDetail,
+  MemoryPatch,
+  MemorySettings,
+  MemorySettingsPatch,
+  MemoryStatus,
+  NewMemory,
+  Written,
+} from "./memory";
+import type { Diff, NewTask, Task } from "./tasks";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/** Called on any 401 so the app can show the sign-in screen. */
+let onUnauthorized: () => void = () => {};
+export function setUnauthorizedHandler(fn: () => void): void {
+  onUnauthorized = fn;
+}
+
+async function call<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+    });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "TimeoutError")
+      throw new ApiError("Brine didn't answer in time. Is it still running? Try `brine doctor` on that computer.", 0);
+    throw new ApiError("Can't reach Brine. Check that it is running and this device is still connected.", 0);
+  }
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const j = (await res.json()) as { error?: string };
+      if (j.error) msg = j.error;
+    } catch {
+      /* not JSON */
+    }
+    if (res.status === 401 && !path.startsWith("/api/v1/pair") && !path.startsWith("/api/v1/auth/local"))
+      onUnauthorized();
+    throw new ApiError(msg, res.status);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export interface Identity {
+  owner: boolean;
+  device_id?: string;
+  name: string;
+  /** A view-only device can watch but not type or change anything. */
+  read_only?: boolean;
+}
+
+export interface Address {
+  kind: "local" | "lan" | "tailscale" | "tunnel";
+  url: string;
+  secure: boolean;
+}
+
+export interface PairCode {
+  code: string;
+  expires_at: string;
+  url: string;
+  qr_svg?: string;
+  addresses: Address[];
+}
+
+export type DeviceRole = "full" | "view";
+
+export interface Device {
+  id: string;
+  name: string;
+  role?: DeviceRole;
+  created_at: string;
+  last_seen_at: string;
+}
+
+export interface Usage {
+  sessions: Record<string, number>;
+  live: number;
+  trash: number;
+  spares: number;
+  total: number;
+  at: string;
+}
+
+export interface TrashSettings {
+  enabled: boolean;
+  days: number;
+}
+
+export interface Settings {
+  trash: TrashSettings;
+  vault: { where: string };
+  max_active: number;
+  version: string;
+  runtime: { Backend: string; Flavor: string; Rootless: boolean; Version: string };
+  data_dir: string;
+  identity: Identity;
+  pairing_ttl: number;
+  full_access: boolean;
+  host_setup: boolean;
+  /** Left out by a daemon without memory. */
+  memory?: MemorySettings;
+  /** The repository watcher; null when the daemon has none. */
+  watch?: WatchSettings | null;
+}
+
+export interface WatchSettings {
+  enabled: boolean;
+  interval_minutes: number;
+  branches: string[];
+}
+
+/** One piece of news on a project's remote (watch.Update). */
+export interface RepoUpdate {
+  project_id: string;
+  project: string;
+  branch: string;
+  default: boolean;
+  kind: "moved" | "new" | "deleted";
+  old?: string;
+  new?: string;
+  at: string;
+}
+
+export interface WatchProject {
+  project_id: string;
+  project: string;
+  remote?: string;
+  default_branch?: string;
+  branches?: Record<string, string>;
+  checked_at: string;
+  error?: string;
+}
+
+export interface WatchStatus {
+  config: WatchSettings;
+  checking: boolean;
+  last_check?: string;
+  next_check?: string;
+  projects: WatchProject[];
+  recent: RepoUpdate[];
+}
+
+export interface UpdateState {
+  version: string;
+  current?: string;
+  branch?: string;
+  mode?: "source" | "release";
+  supported: boolean;
+  why?: string;
+  latest?: string;
+  available: boolean;
+  notes?: string[];
+  checked_at?: string;
+  check_error?: string;
+  checking: boolean;
+  running: boolean;
+  step?: string;
+  lines: number;
+  log?: string[];
+  error?: string;
+  restarting?: boolean;
+  updated_from?: string;
+}
+
+export interface NetStatus {
+  lan: { enabled: boolean; addresses: string[] | null; error?: string };
+  tailscale: {
+    enabled: boolean;
+    state: string;
+    auth_url?: string;
+    hostname?: string;
+    dns_name?: string;
+    url?: string;
+    https: boolean;
+    magic_dns: boolean;
+    error?: string;
+  };
+  cloudflare: {
+    enabled: boolean;
+    installed: boolean;
+    version?: string;
+    has_token: boolean;
+    hostname?: string;
+    state: string;
+    error?: string;
+  };
+  addresses: Address[];
+}
+
+export interface NetChange {
+  lan?: boolean;
+  tailscale?: boolean;
+  cloudflare?: { enabled: boolean; hostname: string; token?: string };
+}
+
+export interface SaltbeStatus {
+  available: boolean;
+  signed_in: boolean;
+  profile?: { email: string; name: string; plan: string; signed_in: string };
+}
+
+export interface PushKeys {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+export type DeleteMode = "trash" | "keep" | "purge";
+
+/** A repository the GitHub sign-in can reach; project is set once it was cloned. */
+export interface GitHubRepo {
+  full_name: string;
+  description?: string;
+  private: boolean;
+  fork?: boolean;
+  archived?: boolean;
+  default_branch?: string;
+  pushed_at?: string;
+  project?: string;
+}
+
+export type AccountID = "claude" | "codex" | "gemini" | "antigravity" | "github";
+export type AccountMethod = "token" | "api_key" | "device";
+
+/** One account card. The API never returns a token or key. */
+export interface Account {
+  id: AccountID;
+  name: string;
+  methods: AccountMethod[];
+  connected: boolean;
+  method?: AccountMethod;
+  fingerprint?: string;
+  connected_at?: string;
+  sign_in_open: boolean;
+  /** The model new sessions start with ("" = the CLI's own choice). */
+  model?: string;
+  /** What model can be set to ("default" = the CLI's choice); Claude Code only. */
+  models?: string[];
+}
+
+export type Autonomy = "ask" | "assist" | "autopilot";
+export interface AgentInfo {
+  mode: Autonomy;
+  mcp_enabled: boolean;
+  mcp_url?: string;
+  pending: number;
+  default_push: Record<string, boolean>;
+  /** Projects whose rule is not the default, by project id. */
+  rules: Record<string, ProjectRule>;
+}
+export type ProjectAccess = "allow" | "ask" | "never";
+/** What the Brine agent may do in one project on its own. */
+export interface ProjectRule {
+  sessions: ProjectAccess;
+  /** Sessions it started, running at once; 0 = no limit. */
+  max_running: number;
+}
+export interface Approval {
+  id: string;
+  actor: string;
+  action: string;
+  target: string;
+  summary: string;
+  status: "pending" | "approved" | "denied" | "expired";
+  created_at: string;
+  decided_at?: string;
+  decided_by?: string;
+}
+export interface AuditEntry {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  target: string;
+  detail: string;
+  outcome: string;
+  /** What it counts as in the Autopilot digest. */
+  kind?: "answer" | "start" | "stop" | "publish" | "plan" | "undo";
+  /** The plan step it was for. */
+  step?: number;
+  session_id?: string;
+  /** An answer's prompt, first line, and what was typed. Untrusted: shown as text only. */
+  prompt?: string;
+  answer?: string;
+}
+
+export type StepState = "todo" | "doing" | "blocked" | "done";
+export interface PlanStep {
+  n: number;
+  text: string;
+  session?: string;
+  state: StepState;
+  note?: string;
+  updated_at: string;
+}
+export interface Plan {
+  id: string;
+  title: string;
+  created_at: string;
+  steps: PlanStep[];
+}
+/** A step as sent to PUT /api/v1/plan; was is the number it had, so it keeps its state. */
+export interface StepIn {
+  text: string;
+  session?: string;
+  state?: StepState;
+  was?: number;
+}
+export interface DigestEntry extends AuditEntry {
+  /** Undo is offered: the latest automatic answer in a running session. */
+  undo?: boolean;
+  undone?: boolean;
+}
+export interface Digest {
+  mode: Autonomy;
+  /** Autopilot is on: the window runs from since to now. Otherwise it is the last 24 hours. */
+  running: boolean;
+  since: string;
+  until: string;
+  last_run?: { since: string; until?: string };
+  counts: { answered: number; finished: number; published: number; needs_you: number };
+  activity: DigestEntry[];
+  total: number;
+}
+
+const id = encodeURIComponent;
+
+export const api = {
+  check: () => call<Identity>("GET", "/api/v1/auth/check"),
+  signIn: (token: string) => call<void>("POST", "/api/v1/auth/local", { token }),
+  signOut: () => call<void>("POST", "/api/v1/auth/logout"),
+  pair: (code: string, name: string) => call<Device>("POST", "/api/v1/pair", { code, name }),
+  pairCode: (base?: string, role: DeviceRole = "full") =>
+    call<PairCode>("POST", "/api/v1/pair/code", base ? { base, role } : { role }),
+  devices: () => call<{ devices: Device[]; current?: string }>("GET", "/api/v1/devices"),
+  setDeviceRole: (d: string, role: DeviceRole) => call<void>("PATCH", `/api/v1/devices/${id(d)}`, { role }),
+  revokeDevice: (d: string) => call<void>("DELETE", `/api/v1/devices/${id(d)}`),
+
+  sessions: (stats = false) => call<Session[]>("GET", `/api/v1/sessions${stats ? "?stats=1" : ""}`),
+  projects: () => call<Project[]>("GET", "/api/v1/projects"),
+  renameProject: (p: string, name: string) => call<Project>("PATCH", `/api/v1/projects/${id(p)}`, { name }),
+  removeProject: (p: string) => call<void>("DELETE", `/api/v1/projects/${id(p)}`),
+  addProject: (path: string, name?: string) => call<Project>("POST", "/api/v1/projects", { path, name: name ?? "" }),
+  githubRepos: (refresh = false) =>
+    call<{ repos: GitHubRepo[] }>("GET", `/api/v1/github/repos${refresh ? "?refresh=1" : ""}`, undefined, 150_000),
+  /** Clones owner/name (once) and makes it a project. A big repository takes minutes. */
+  cloneRepo: (repo: string) => call<Project>("POST", "/api/v1/github/clone", { repo }, 11 * 60_000),
+  createSession: (project: string, cli: CLI, name?: string) =>
+    call<{ session: Session }>("POST", "/api/v1/sessions", { project, cli, name: name || undefined }),
+  /** Allow or deny the permission prompt a session waits on. */
+  answer: (s: string, allow: boolean) => call<void>("POST", `/api/v1/sessions/${id(s)}/answer`, { allow }),
+  changes: (s: string) => call<Changes>("GET", `/api/v1/sessions/${id(s)}/changes`),
+  action: (s: string, action: "pause" | "resume" | "stop" | "start") =>
+    call<Session>("POST", `/api/v1/sessions/${id(s)}/${action}`),
+  remove: (s: string, mode: DeleteMode) => call<void>("DELETE", `/api/v1/sessions/${id(s)}?mode=${mode}`),
+  shells: (s: string) => call<{ shells: string[]; max: number }>("GET", `/api/v1/sessions/${id(s)}/shells`),
+  openShell: (s: string) => call<{ id: string }>("POST", `/api/v1/sessions/${id(s)}/shells`),
+  closeShell: (s: string, shell: string) =>
+    call<void>("DELETE", `/api/v1/sessions/${id(s)}/shells/${encodeURIComponent(shell)}`),
+  restore: (s: string) => call<Session>("POST", `/api/v1/sessions/${id(s)}/restore`),
+  trash: () => call<Session[]>("GET", "/api/v1/trash"),
+  emptyTrash: () => call<{ purged: string[] }>("DELETE", "/api/v1/trash"),
+  storage: () => call<Usage>("GET", "/api/v1/storage"),
+  dropSpares: () => call<{ dropped: number }>("DELETE", "/api/v1/spares"),
+
+  folders: () => call<Folder[]>("GET", "/api/v1/folders"),
+  addFolder: (name: string, parent = "") => call<Folder>("POST", "/api/v1/folders", { name, parent_id: parent }),
+  renameFolder: (f: Folder, name: string) =>
+    call<void>("PATCH", `/api/v1/folders/${id(f.id)}`, { name, position: f.position }),
+  deleteFolder: (f: string) => call<void>("DELETE", `/api/v1/folders/${id(f)}`),
+  moveSession: (s: string, folder: string) =>
+    call<Session>("PUT", `/api/v1/sessions/${id(s)}/folder`, { folder_id: folder }),
+  moveProject: (p: string, folder: string) =>
+    call<Project>("PUT", `/api/v1/projects/${id(p)}/folder`, { folder_id: folder }),
+
+  settings: () => call<Settings>("GET", "/api/v1/settings"),
+  update: () => call<UpdateState>("GET", "/api/v1/update"),
+  checkUpdate: () => call<UpdateState>("POST", "/api/v1/update/check", undefined, 150_000),
+  applyUpdate: () => call<UpdateState>("POST", "/api/v1/update"),
+  setTrash: (trash: TrashSettings) => call<Settings>("PATCH", "/api/v1/settings", { trash }),
+  setFullAccess: (full_access: boolean) => call<Settings>("PATCH", "/api/v1/settings", { full_access }),
+  setHostSetup: (host_setup: boolean) => call<Settings>("PATCH", "/api/v1/settings", { host_setup }),
+  network: () => call<NetStatus>("GET", "/api/v1/network"),
+  setNetwork: (c: NetChange) => call<NetStatus>("PATCH", "/api/v1/network", c),
+  tailscaleLogout: () => call<NetStatus>("POST", "/api/v1/network/tailscale/logout"),
+  accounts: () => call<Account[]>("GET", "/api/v1/accounts"),
+  connectAccount: (a: AccountID, method: AccountMethod, secret: string) =>
+    call<Account>("PUT", `/api/v1/accounts/${a}`, { method, secret }, 20_000),
+  disconnectAccount: (a: AccountID) => call<void>("DELETE", `/api/v1/accounts/${a}`),
+  setAccountModel: (a: AccountID, model: string) => call<Account>("PUT", `/api/v1/accounts/${a}/model`, { model }),
+  agent: () => call<AgentInfo>("GET", "/api/v1/agent"),
+  setAutonomy: (mode: Autonomy) => call<AgentInfo>("PUT", "/api/v1/agent", { mode }),
+  setDefaultPush: (project: string, allow: boolean) =>
+    call<AgentInfo>("PUT", `/api/v1/projects/${id(project)}/default-push`, { allow }),
+  setProjectRule: (project: string, rule: ProjectRule) =>
+    call<AgentInfo>("PUT", `/api/v1/projects/${id(project)}/agent-rule`, rule),
+  askBrine: (cli?: CLI) => call<Session>("POST", "/api/v1/agent/ask", cli ? { cli } : {}),
+  approvals: (status = "pending") => call<Approval[]>("GET", `/api/v1/approvals?status=${status}`),
+  decide: (a: string, approve: boolean) => call<Approval>("POST", `/api/v1/approvals/${id(a)}`, { approve }),
+  audit: (before = 0) => call<AuditEntry[]>("GET", `/api/v1/audit?before=${before}`),
+  plan: () => call<{ plan: Plan | null }>("GET", "/api/v1/plan"),
+  setPlan: (title: string, steps: StepIn[]) => call<{ plan: Plan }>("PUT", "/api/v1/plan", { title, steps }),
+  markStep: (n: number, state: StepState) => call<PlanStep>("PATCH", `/api/v1/plan/steps/${n}`, { state }),
+  clearPlan: () => call<void>("DELETE", "/api/v1/plan"),
+  digest: () => call<Digest>("GET", "/api/v1/agent/digest"),
+  /** Puts a session's files back to before an automatic answer. */
+  undo: (entry: number) => call<AuditEntry>("POST", `/api/v1/audit/${entry}/undo`, undefined, 3 * 60_000),
+  takeOver: (s: string, on: boolean) =>
+    call<{ taken_over: boolean }>("POST", `/api/v1/sessions/${id(s)}/takeover`, { on }),
+  publish: (s: string, to?: string) =>
+    call<{ result: string }>("POST", `/api/v1/sessions/${id(s)}/publish`, to ? { to } : {}),
+  /** The pull request opened from a session (url ""), with a suggested title and body when asked. */
+  pullRequest: (s: string, draft = false) =>
+    call<{ url: string; title?: string; body?: string }>(
+      "GET",
+      `/api/v1/sessions/${id(s)}/pr${draft ? "?draft=1" : ""}`,
+    ),
+  /** Pushes the session's branch and opens a pull request for it. */
+  openPullRequest: (s: string, pr: { title: string; body: string; draft: boolean }) =>
+    call<{ url: string }>("POST", `/api/v1/sessions/${id(s)}/pr`, pr, 5 * 60_000),
+  tasks: () => call<{ tasks: Task[]; push_default: Record<string, boolean> }>("GET", "/api/v1/tasks"),
+  task: (t: string) => call<Task>("GET", `/api/v1/tasks/${id(t)}`),
+  createTask: (t: NewTask) => call<Task>("POST", "/api/v1/tasks", t),
+  taskDiff: (t: string) => call<Diff>("GET", `/api/v1/tasks/${id(t)}/diff`, undefined, 90_000),
+  /** Commits leftovers, pushes and opens a pull request (or pushes to the default branch). */
+  approveTask: (t: string) => call<Task>("POST", `/api/v1/tasks/${id(t)}/approve`, undefined, 6 * 60_000),
+  askTaskChanges: (t: string, text: string) => call<Task>("POST", `/api/v1/tasks/${id(t)}/changes`, { text }),
+  discardTask: (t: string) => call<Task>("POST", `/api/v1/tasks/${id(t)}/discard`),
+  /** "Push straight to the default branch" for a project's tasks. */
+  setTaskPush: (project: string, on: boolean) =>
+    call<{ on: boolean }>("PUT", `/api/v1/projects/${id(project)}/task-push`, { on }),
+  /** query: memoryQuery() without q. */
+  memories: (query: string) => call<{ memories: Memory[] | null }>("GET", `/api/v1/memory?${query}`),
+  /** query: memoryQuery() with q. */
+  searchMemory: (query: string) => call<{ results: Hit[] | null }>("GET", `/api/v1/memory?${query}`),
+  memory: (m: string) => call<MemoryDetail>("GET", `/api/v1/memory/${id(m)}`),
+  addMemory: (m: NewMemory) => call<Written>("POST", "/api/v1/memory", m),
+  editMemory: (m: string, patch: MemoryPatch) => call<Memory>("PATCH", `/api/v1/memory/${id(m)}`, patch),
+  forgetMemory: (m: string) => call<void>("DELETE", `/api/v1/memory/${id(m)}`),
+  /** Deletes a project's memories (or all of them), leaving no trace in the file. */
+  forgetMemories: (scope: { project: string } | { all: true }) =>
+    call<{ forgotten: number }>(
+      "DELETE",
+      "all" in scope ? "/api/v1/memory?all=true" : `/api/v1/memory?project=${id(scope.project)}`,
+      { confirm: "forget" },
+      2 * 60_000,
+    ),
+  memoryStatus: () => call<{ enabled: boolean; brief: boolean; status: MemoryStatus }>("GET", "/api/v1/memory/status"),
+  memoryBrief: (project: string) => call<MemoryBrief>("GET", `/api/v1/memory/brief?project=${id(project)}`),
+  setMemory: (memory: MemorySettingsPatch) => call<Settings>("PATCH", "/api/v1/settings", { memory }),
+  setWatch: (watch: Partial<WatchSettings>) => call<Settings>("PATCH", "/api/v1/settings", { watch }),
+  watch: () => call<WatchStatus>("GET", "/api/v1/watch"),
+  checkWatch: () => call<{ updates: RepoUpdate[]; status: WatchStatus }>("POST", "/api/v1/watch/check"),
+  pushKey: () => call<{ key: string; available: boolean }>("GET", "/api/v1/push/key"),
+  pushSubscribe: (sub: PushKeys, mutes: string[]) => call<void>("POST", "/api/v1/push/subscribe", { ...sub, mutes }),
+  pushMutes: (endpoint: string, mutes: string[]) => call<void>("PUT", "/api/v1/push/mutes", { endpoint, mutes }),
+  pushUnsubscribe: (endpoint: string) => call<void>("POST", "/api/v1/push/unsubscribe", { endpoint }),
+  pushTest: (endpoint: string) => call<void>("POST", "/api/v1/push/test", { endpoint }),
+  saltbe: () => call<SaltbeStatus>("GET", "/api/v1/saltbe"),
+  saltbeSignIn: () => call<{ url: string }>("POST", "/api/v1/saltbe/sign-in"),
+  saltbeSignOut: () => call<void>("POST", "/api/v1/saltbe/sign-out"),
+  cloudflareTest: () =>
+    call<{ ok: boolean; protected: boolean; detail: string }>("POST", "/api/v1/network/cloudflare/test"),
+};
+
+/** ws(s):// URL on the current origin. */
+export function wsURL(path: string, loc: Pick<Location, "protocol" | "host"> = window.location): string {
+  return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}${path}`;
+}

@@ -1,0 +1,189 @@
+# Brine
+
+**Run Claude Code, Codex, Gemini CLI and Antigravity side by side, each sealed in its own
+container, and keep an eye on them from your phone.** Self-hosted and open source: it uses
+your own CLI subscriptions, and your code never leaves your machine.
+
+<p align="center">
+  <img src="docs/design/sessions.png" alt="Brine's sessions page: several coding agents running in parallel" width="880">
+</p>
+
+## What it does
+
+- **Parallel agents, sealed apart.** Every session gets its own container and its own copy
+  of the project: no privileges, no view of the rest of your computer, no stepping on each
+  other or on your repository.
+- **Reach them from anywhere.** Live terminals in the browser, the desktop app or your
+  phone, with a push notification when an agent finishes or needs you. Sessions keep
+  running when you close the tab.
+- **Hand work off.** Ask Brine, an agent that operates Brine for you, creates sessions,
+  hands out work and sums up what happened. Autopilot turns a goal into a plan and works
+  through it, with "While you were away" when you come back.
+- **Stay in control.** Checkpoints and one-tap undo, approvals for risky actions, an audit
+  log of everything, and a branch published as a pull request when you are happy.
+- **Know when the remote moves.** Optionally, Brine watches each project's GitHub remote and
+  tells you about new commits on the default branch and on your sessions' branches. It only
+  reads; your sessions' work is never touched.
+- **Your accounts, kept safe.** Sign in once (Claude, ChatGPT, Google, GitHub, or API keys).
+  Credentials live in an encrypted vault and never show up in a container's settings,
+  logs or arguments.
+
+License: [AGPL-3.0](LICENSE). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security:
+[SECURITY.md](SECURITY.md). Code of conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## Install
+
+Linux and macOS, one command. It needs a container runtime: **Podman** (recommended on Linux
+and WSL) or, on macOS, Docker Desktop, Colima or OrbStack. Docker Engine on Linux works too.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get-release.sh | sh
+```
+
+It downloads the release for your system, checks it against the release's `SHA256SUMS`,
+pulls the matching session image, and on Linux with systemd runs Brine as a user service.
+No compiler, no sudo. Options: `sh -s -- --version X.Y.Z`, `--prefix DIR`,
+`--runtime podman|docker`, `--no-service`. Then:
+
+```sh
+brine          # start Brine and open it in the browser
+brine doctor   # what is missing, and how to fix it
+```
+
+**Windows** runs Brine inside WSL2, and you use it from the Windows browser. In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.ps1 | iex
+```
+
+It installs WSL with Ubuntu when missing (administrator rights, maybe a restart, then run it
+again) and sets up rootless Podman inside it. Keep projects inside WSL (for example
+`~/code`), not on `/mnt/c`, which is slow from Linux.
+
+**From source** (needs git, Go, Node 24 and pnpm; `--install-deps` gets them on
+Ubuntu/Debian, Homebrew does on macOS):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LucasUltremare/brine/main/scripts/get.sh | sh
+```
+
+**Updates.** Brine checks every 6 hours. **Settings → Updates** shows what changed and
+updates with one click; `brine update` does the same in a terminal (`--check` only looks).
+A release install downloads the new release and checks it; a source install fetches and
+rebuilds. Either way Brine restarts in place, and sessions keep running.
+
+## Use it from your phone
+
+1. **Make Brine reachable.** In **Settings → Network**, turn on one of:
+   - **Tailscale** (recommended): HTTPS from anywhere, only for your own devices. Turn on
+     MagicDNS and HTTPS Certificates in the Tailscale admin console.
+   - **Cloudflare Tunnel**: HTTPS on a hostname of yours.
+   - **Local network**: plain HTTP on your Wi-Fi. It works, but phones only allow
+     installing the app and notifications over HTTPS.
+2. **Pair the phone.** In **Settings → Devices**, under **Add a device** (or with
+   `brine pair`), scan the QR code with the phone, or type the one-time code. A
+   view-only device (`brine pair --view`) can watch and get notifications, not type.
+3. **Install it.** Open the browser's menu and choose **Add to Home Screen**, then allow
+   notifications. Brine now opens like an app and tells you when an agent needs you.
+
+Lost a phone? **Settings → Devices** (or `brine devices revoke ID`) cuts it off at once.
+
+## CLIs and accounts
+
+Claude Code, Codex, Gemini CLI and the Antigravity CLI (`agy`) are in the session image,
+pinned. Connect them in **Settings → Accounts**:
+
+| CLI         | Sign in with                                                                    |
+| ----------- | ------------------------------------------------------------------------------- |
+| Claude Code | your subscription (a token from `claude setup-token`), or an Anthropic API key  |
+| Codex       | ChatGPT (device code), or an OpenAI API key                                     |
+| Gemini CLI  | a Gemini API key                                                                |
+| Antigravity | Google, in the sign-in terminal (`agy login --no-browser`), or a Gemini API key |
+| GitHub      | `gh auth login`, to list and clone your repositories and open pull requests     |
+
+Brine's own chat uses Claude Code, Codex or Gemini CLI.
+
+## Develop
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+```sh
+go test ./...                                         # unit tests, no runtime needed
+docker build -f image/Dockerfile -t brine-base:dev .  # or: podman build ...
+go run ./cmd/brine up                                 # daemon (foreground)
+go run ./cmd/brine project add ~/code/my-repo
+go run ./cmd/brine session new --project my-repo --cli shell
+go run ./cmd/brine session ls --stats
+go run ./cmd/brine bench --project my-repo -n 20
+go run ./cmd/brine ui --open                          # sign in to the web UI on this machine
+go run ./cmd/brine ask                                # the Brine agent, in this terminal
+go run ./cmd/brine mcp                                # connect your own orchestrator (MCP)
+```
+
+The MCP endpoint listens on `127.0.0.1:7434` (`--mcp-listen`, `off` disables). The Brine
+agent's container reaches it at `host.docker.internal` (Docker, Colima, OrbStack) or
+`host.containers.internal` (Podman). On Linux, Brine also listens where containers reach the
+host: the `docker0` address with Docker Engine, the default network's gateway with rootful
+Podman.
+
+The web UI lives in [ui/](ui). `pnpm install && pnpm build` builds it into
+`internal/web/ui`, and `go build ./cmd/brine` embeds it. For UI work, run the daemon and then
+`BRINE_DEV_DAEMON=http://127.0.0.1:7433 pnpm --filter brine-ui dev`.
+
+The web server listens on `127.0.0.1:7433` (`--listen` or `BRINE_LISTEN`). Other devices
+reach it only through what you turn on in **Settings → Network** (local network, Tailscale,
+Cloudflare Tunnel), and only once paired. `brine ui` prints a sign-in link
+(`/auth#t=…`); the page trades it for an HttpOnly, SameSite=Strict cookie. Every request
+must name a local `Host` (DNS rebinding), and every non-GET request and WebSocket must come
+from the same origin (CSRF).
+
+Web Push uses a VAPID key kept in `<data>/push.key` (made on first start). Push services may
+contact the address in `BRINE_PUSH_CONTACT` (default `mailto:brine@localhost`). Pushes only go
+to the big browser push services (Google, Mozilla, Apple, Microsoft), and carry a session name
+and a link, never terminal output. `brine pair --view` adds a device that can only watch.
+
+The desktop app (window plus menu bar icon) is in [desktop/](desktop).
+
+`BRINE_DATA_DIR` moves all state (database, socket, session clones). `BRINE_RUNTIME`
+forces `podman` or `docker`, and `BRINE_IMAGE` sets the session image.
+
+## Layout
+
+```
+cmd/brine          daemon (`brine up`) and CLI client
+cmd/brine-launch   helper inside every container: tmux + CLI start, secrets on stdin only
+internal/env       EnvBackend interface, OCI backend (Podman / Docker / Colima / OrbStack), hardening
+internal/gitx      per-session `git clone --local --no-hardlinks`
+internal/session   session lifecycle, cap, reconcile, attention states, the Brine agent
+internal/orch      MCP server, autonomy modes and approvals, audit log, publish to GitHub
+internal/chat      Brine's chat: one headless run of the official CLI per turn, its stream turned into messages
+internal/accounts  CLI and GitHub sign-ins (vault, mounted sign-in folders)
+internal/store     SQLite state (pure Go driver)
+internal/api       control API (Unix socket, owner-only) and the web API: auth, terminal and event WebSockets
+internal/term      PTY bridge between a WebSocket and `exec -it … tmux attach`, with flow control
+internal/events    in-memory event hub (ring buffer + sequence numbers, resume with ?since=)
+internal/notify    Web Push (RFC 8291 encryption, VAPID) and the notifier that turns events into pushes
+internal/watch     repository watcher: `git ls-remote` on each project's remote, news as events (off by default)
+internal/update    Settings → Updates and `brine update`: from a release or from source, restart in place
+internal/web       embedded UI bundle (built from ui/), CSP and cache headers
+scripts/           get-release.sh (install a release), get.sh / install.sh (from source), dist.sh (release tarballs)
+image/             brine-base Dockerfile, tmux.conf, and the CLIs' system settings (hooks)
+ui/                the web UI (Vite, React, Tailwind, xterm.js), embedded into the binary
+desktop/           the desktop app (Electron: window and menu bar icon)
+docs/              design notes and the UI mockups
+```
+
+## Rules that the code enforces
+
+- Brine only touches containers that carry its labels **and** whose name it generated
+  (`brine-s-<12 hex>`). Cleanup is limited to the daemon's own instance label.
+- Containers run as uid 1000 with all capabilities dropped, `no-new-privileges`, a read-only
+  root filesystem, and CPU, memory and PID limits. Only the session's clone and home are
+  mounted, and runtime sockets can never be mounted.
+- Secrets never appear in container argv or env specs (`Spec.Validate` rejects them). They
+  reach the CLI only on `brine-launch start`'s (or `brine-launch chat`'s) stdin.
+- Brine's chat never calls a model API: each turn runs the official CLI headless
+  (`claude -p`, `codex exec`, `gemini -p`) in Brine's machine, with only the Brine MCP
+  tools and Brine's own instructions. See [brine-chat.md](docs/brine-chat.md).
+- After a container starts, host-side git never runs inside a session clone, because the
+  agent controls that clone's config.
