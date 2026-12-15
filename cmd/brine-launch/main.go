@@ -182,6 +182,7 @@ func startCmd(args []string) error {
 		// account's folder); brine-keyring starts one for it.
 		argv = append([]string{"brine-keyring"}, argv...)
 	}
+	addBrowserMCP()
 	if url := os.Getenv("BRINE_MCP_URL"); url != "" {
 		argv = withMCP(*cli, url, argv)
 	} else {

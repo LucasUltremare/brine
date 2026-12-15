@@ -1,0 +1,23 @@
+#!/bin/sh
+# brine-browser-mcp: the browser MCP server every CLI in a session is given
+# (stdio). Playwright MCP driving the image's Chrome headless shell.
+#
+#   --no-sandbox     Chrome's sandbox needs user namespaces, which a Brine
+#                    container does not have (its zygote exits at start).
+#                    The container is the sandbox, as for Codex.
+#   --isolated       the profile lives in memory: nothing is left in the
+#                    session's home and no stale profile lock survives a
+#                    restart of the CLI.
+#   --output-dir     screenshots and snapshots go to /tmp, never into the
+#                    project in /workspace (where they could be committed).
+#   --file-paths     those files are named by absolute path in tool results.
+#
+# Extra arguments are passed on, so a CLI's config can add its own options.
+exec playwright-mcp \
+  --headless \
+  --no-sandbox \
+  --isolated \
+  --executable-path /opt/chrome-headless-shell/chrome \
+  --output-dir /tmp/playwright-mcp \
+  --file-paths absolute \
+  "$@"

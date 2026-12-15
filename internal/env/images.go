@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Every Brine release has a session image of its own, about 2 GB. After an
+// Every Brine release has a session image of its own, about 2.2 GB. After an
 // update the older ones are only taking space.
 
 var releaseImageRe = regexp.MustCompile(`^(\S+):(\d{1,6})\.(\d{1,6})\.(\d{1,6})$`)

@@ -93,7 +93,9 @@ Lost a phone? **Settings → Devices** (or `brine devices revoke ID`) cuts it of
 ## CLIs and accounts
 
 Claude Code, Codex, Gemini CLI and the Antigravity CLI (`agy`) are in the session image,
-pinned. Connect them in **Settings → Accounts**:
+pinned. Each one has a headless browser as an MCP server named `browser` (Playwright MCP with
+Chrome's headless shell), to open pages, test the web app it is building, take screenshots and read docs.
+Connect them in **Settings → Accounts**:
 
 | CLI         | Sign in with                                                                    |
 | ----------- | ------------------------------------------------------------------------------- |

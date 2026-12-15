@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -93,7 +95,9 @@ func agyAPIKey() error {
 	})
 }
 
-// mergeJSON edits a JSON object file under $HOME (created if missing).
+// mergeJSON edits a JSON object file under $HOME (created if missing). A
+// file that is not plain JSON (some CLIs accept comments) is left as it is
+// rather than replaced.
 func mergeJSON(rel string, edit func(map[string]any)) error {
 	home := os.Getenv("HOME")
 	if home == "" {
@@ -101,8 +105,13 @@ func mergeJSON(rel string, edit func(map[string]any)) error {
 	}
 	p := filepath.Join(home, rel)
 	cfg := map[string]any{}
-	if b, err := os.ReadFile(p); err == nil {
-		_ = json.Unmarshal(b, &cfg)
+	if b, err := os.ReadFile(p); err == nil && len(bytes.TrimSpace(b)) > 0 {
+		if err := json.Unmarshal(b, &cfg); err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		if cfg == nil { // the file held null
+			cfg = map[string]any{}
+		}
 	}
 	edit(cfg)
 	b, err := json.MarshalIndent(cfg, "", "  ")

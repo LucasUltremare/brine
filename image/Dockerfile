@@ -52,7 +52,8 @@ RUN apt-get update \
 
 # One CLI per layer: bumping one version re-downloads only that layer. Most
 # of the image is these CLIs' own Linux binaries (npm already installs only
-# this platform's), so it stays near 1.9 GB with all three.
+# this platform's), so the image was near 1.9 GB with all three
+# (the browser further down adds about 0.27 GB).
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && npm cache clean --force && claude --version
 RUN npm install -g "@openai/codex@${CODEX_VERSION}" \
@@ -130,6 +131,58 @@ RUN set -eu; \
     install -m 0755 /tmp/agy/antigravity /usr/local/bin/agy; \
     rm -rf /tmp/agy "/tmp/$f"; \
     agy --version
+
+# A headless browser for the CLIs (open pages, test the web apps they build,
+# take screenshots, read docs), through the Playwright MCP server.
+#
+# Chrome's headless-only build (Chrome for Testing's chrome-headless-shell,
+# the one Playwright itself uses), pinned and checked like the CLIs above:
+# no GTK, no X server, no UI. About 270 MB unpacked with Playwright MCP and
+# its few libraries (120 MB to download). Debian's chromium-headless-shell
+# came to about 525 MB: through libgbm1 it pulls in Mesa and LLVM (190 MB).
+# Chrome only links libgbm.so.1 and renders with its own SwiftShader, so that
+# one library is taken from the libgbm1 package into the browser's folder,
+# without Mesa, and the browser is started through a launcher that finds it
+# there. Only the en-US locale is kept (the others are 48 MB of UI strings
+# a headless browser never shows).
+#
+# It is in the image, not installed on first use: sessions run as uid 1000
+# and cannot install its libraries. Playwright downloads no browser of its
+# own; brine-browser-mcp points it at this one. Bump CHROME_VERSION with
+# PLAYWRIGHT_MCP_VERSION, to the version its playwright-core names for
+# chromium-headless-shell (browsers.json).
+ARG CHROME_VERSION=160.0.8195.19
+ARG CHROME_SHA256_AMD64=0809928b7d89fff5fbb0f135afd93b950be8d4260631eda83f9ab7bda23e5e2b
+ARG CHROME_SHA256_ARM64=ed459b696ed0f854e19facbd7f231b2282f1d707fe0c48d153e8ba4e872c846b
+ARG PLAYWRIGHT_MCP_VERSION=0.0.87
+RUN set -eu; \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) sum="$CHROME_SHA256_AMD64"; dir=linux64; f=chrome-headless-shell-linux64 ;; \
+      arm64) sum="$CHROME_SHA256_ARM64"; dir=linux-arm64; f=chrome-headless-shell-linux-arm64 ;; \
+      *) echo "unsupported architecture" >&2; exit 1 ;; \
+    esac; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends libnss3 libasound2t64 libdrm2; \
+    mkdir /tmp/chrome; cd /tmp/chrome; \
+    apt-get download libgbm1; \
+    curl -fsSLo "$f.zip" "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/$dir/$f.zip"; \
+    echo "$sum  $f.zip" | sha256sum -c -; \
+    unzip -q "$f.zip"; \
+    mv "$f" /opt/chrome-headless-shell; \
+    cd /opt/chrome-headless-shell; \
+    dpkg-deb -x /tmp/chrome/libgbm1_*.deb /tmp/chrome/gbm; \
+    mkdir lib; cp -a /tmp/chrome/gbm/usr/lib/*/libgbm.so.1* lib/; \
+    find locales -type f ! -name en-US.pak -delete; \
+    rm -f deb.deps rpm.deps; \
+    printf '#!/bin/sh\nLD_LIBRARY_PATH=/opt/chrome-headless-shell/lib exec /opt/chrome-headless-shell/chrome-headless-shell "$@"\n' > chrome; \
+    chmod 0755 chrome; \
+    cd /; rm -rf /tmp/chrome /var/lib/apt/lists/*; \
+    if LD_LIBRARY_PATH=/opt/chrome-headless-shell/lib ldd /opt/chrome-headless-shell/chrome-headless-shell | grep 'not found'; then exit 1; fi; \
+    /opt/chrome-headless-shell/chrome --version; \
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}"; \
+    npm cache clean --force; \
+    playwright-mcp --version
+COPY --chmod=0755 image/brine-browser-mcp /usr/local/bin/brine-browser-mcp
 
 # /workspace is always the session's own clone. On macOS file sharing (and
 # rootful Docker with a host uid other than 1000) its files are not owned by

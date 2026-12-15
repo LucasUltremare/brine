@@ -1,4 +1,10 @@
 {
+  "mcpServers": {
+    "browser": {
+      "command": "brine-browser-mcp",
+      "description": "Headless browser (Playwright): open pages, test web apps, take screenshots."
+    }
+  },
   "hooksConfig": { "enabled": true },
   "hooks": {
     "BeforeAgent": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "brine-launch event gemini" }] }],
