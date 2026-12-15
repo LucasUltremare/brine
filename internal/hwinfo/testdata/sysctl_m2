@@ -1,0 +1,5 @@
+hw.memsize: 34359738368
+hw.physicalcpu: 12
+hw.logicalcpu: 12
+machdep.cpu.brand_string: Apple M2 Max
+hw.optional.arm64: 1

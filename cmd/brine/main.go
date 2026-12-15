@@ -35,6 +35,7 @@ import (
 	"github.com/LucasUltremare/brine/internal/env"
 	"github.com/LucasUltremare/brine/internal/events"
 	"github.com/LucasUltremare/brine/internal/gitx"
+	"github.com/LucasUltremare/brine/internal/hwinfo"
 	"github.com/LucasUltremare/brine/internal/memory"
 	"github.com/LucasUltremare/brine/internal/netx"
 	"github.com/LucasUltremare/brine/internal/notify"
@@ -478,8 +479,11 @@ func up(args []string) error {
 		Chat:   &chat.Service{St: st, M: m, Hub: hub, Log: log},
 		GitHub: githubRepos,
 		Tasks:  scheduler,
-		Memory: mem,
-		Watch:  repoWatch}
+		// Brine runs on the host even when sessions run in Podman, so
+		// this is the host's hardware.
+		Hardware: hwinfo.New(),
+		Memory:   mem,
+		Watch:    repoWatch}
 	updater := &update.Service{Version: version, Commit: commit, Src: update.SourceDir(), Exe: exe,
 		Runtime: info.Backend, LogFile: filepath.Join(data, "update.log"), Log: log,
 		Publish: func(typ string, d any) { hub.Publish(typ, d) },

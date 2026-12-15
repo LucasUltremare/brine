@@ -4,3 +4,5 @@ internal/web/ui/
 # Mockup pages (static HTML exported as-is)
 docs/design/
 .claude/
+# Recorded tool output, kept verbatim
+internal/hwinfo/testdata/
