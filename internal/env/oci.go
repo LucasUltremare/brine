@@ -78,6 +78,11 @@ func (o *OCI) Detect(ctx context.Context) (Info, error) {
 		if err == nil && r.Code == 0 {
 			info.Rootless = strings.TrimSpace(string(r.Stdout)) == "true"
 		}
+		r, err = o.call(ctx, 15*time.Second, "info", "--format", "{{.Host.ServiceIsRemote}}")
+		if err == nil && r.Code == 0 && strings.TrimSpace(string(r.Stdout)) == "true" {
+			info.Remote = true
+			info.Flavor = "podman-remote"
+		}
 	} else {
 		r, err = o.call(ctx, 15*time.Second, "info", "--format", "{{.OperatingSystem}}|{{.Name}}|{{.SecurityOptions}}")
 		if err == nil && r.Code == 0 {

@@ -243,7 +243,9 @@ func up(args []string) error {
 		return err
 	}
 	log.Info("runtime", "backend", info.Backend, "flavor", info.Flavor, "version", info.Version, "rootless", info.Rootless)
-	if !info.Rootless {
+	if info.Remote {
+		log.Error("podman forwards to a remote service (Podman Desktop's machine?) that cannot see this computer's folders: sign-ins and sessions will fail. Install podman here and run `podman system connection rm --all`; `brine doctor` explains.")
+	} else if !info.Rootless {
 		log.Warn("the container runtime is not rootless: a container escape would be root on this machine. Podman rootless is recommended on Linux.")
 	}
 	if env.NeedsChown(info.Rootless) {

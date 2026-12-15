@@ -162,6 +162,10 @@ type Info struct {
 	Flavor   string // podman, docker, colima, orbstack, docker-desktop
 	Version  string
 	Rootless bool
+	// Remote: Podman only forwards to a service elsewhere (Podman Desktop's
+	// machine, `podman system connection`), which cannot see this computer's
+	// folders, so nothing Brine mounts reaches the containers.
+	Remote bool
 }
 
 // ExecOpts tunes one exec into a container.

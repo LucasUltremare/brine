@@ -51,7 +51,14 @@ func doctorCmd(args []string) error {
 			warn("Docker Desktop from WSL: sessions work, but the Brine agent's container may not reach Brine's MCP endpoint.",
 				"Podman installed inside WSL is recommended (get.sh --install-deps does it).")
 		}
-		if !info.Rootless {
+		if info.Remote {
+			where, fix := "another machine", "Install Podman on this computer and remove the connection: podman system connection rm --all"
+			if wsl {
+				where = "Podman Desktop's machine on Windows"
+				fix = "Install Podman inside this WSL distribution (sudo apt install -y podman uidmap slirp4netns), then remove the connection to Windows: podman system connection rm --all (Podman Desktop keeps its own containers)."
+			}
+			bad("Podman sends containers to "+where+", which cannot see this computer's folders: sign-ins (GitHub, Codex) and sessions fail.", fix)
+		} else if !info.Rootless {
 			warn("The runtime is not rootless: a container escape would be root on this machine.",
 				"Podman rootless is recommended on Linux. On macOS the runtime runs inside a VM, which limits this.")
 			if runtime.GOOS == "linux" && os.Geteuid() != 0 && os.Geteuid() != env.ContainerUID && info.Flavor != "docker-desktop" {

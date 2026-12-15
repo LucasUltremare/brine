@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"slices"
@@ -140,6 +141,31 @@ func TestRemoveOldImagesIntegration(t *testing.T) {
 	for _, v := range []string{"0.3.0", "0.4.0"} {
 		if ok, _ := c.ImagePresent(ctx, r+v); !ok {
 			t.Errorf("%s is gone", v)
+		}
+	}
+}
+
+// detectRunner answers `podman version` and `podman info` like a Podman
+// that forwards to Podman Desktop's machine (or not).
+type detectRunner struct{ remote bool }
+
+func (d detectRunner) Run(_ context.Context, _ string, args []string, _ execx.Opts) (execx.Result, error) {
+	switch strings.Join(args, " ") {
+	case "version --format {{.Client.Version}}":
+		return execx.Result{Stdout: []byte("5.7.0\n")}, nil
+	case "info --format {{.Host.Security.Rootless}}":
+		return execx.Result{Stdout: []byte(fmt.Sprint(!d.remote) + "\n")}, nil
+	case "info --format {{.Host.ServiceIsRemote}}":
+		return execx.Result{Stdout: []byte(fmt.Sprint(d.remote) + "\n")}, nil
+	}
+	return execx.Result{Code: 125}, nil
+}
+
+func TestDetectRemotePodman(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		info, err := NewOCI("/usr/bin/podman", true, detectRunner{remote}, nil).Detect(context.Background())
+		if err != nil || info.Remote != remote || info.Rootless == remote || (info.Flavor == "podman-remote") != remote {
+			t.Errorf("remote %v: %+v %v", remote, info, err)
 		}
 	}
 }

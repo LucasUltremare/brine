@@ -3,6 +3,12 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- `brine doctor` says when Podman only forwards to Podman Desktop's machine on Windows (or
+  another remote service): its containers cannot see the computer's folders, so the GitHub
+  sign-in and sessions failed without a clear reason. It shows the fix.
+
 ## 0.3.3 (2026-12-14)
 
 - Brine's repository moved to [saltbe-dev/brine](https://github.com/saltbe-dev/brine), and the
