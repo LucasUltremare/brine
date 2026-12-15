@@ -286,7 +286,8 @@ func (a *Auth) Wrap(api, ui http.Handler) http.Handler {
 // (input is dropped), sign out and manage its own notifications.
 func viewerMayCall(r *http.Request) bool {
 	p := r.URL.Path
-	if strings.HasPrefix(p, "/api/v1/push/") || p == "/api/v1/auth/logout" {
+	// A fit estimate is a question, not a change.
+	if strings.HasPrefix(p, "/api/v1/push/") || p == "/api/v1/auth/logout" || p == "/api/v1/local-ai/fit" {
 		return true
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

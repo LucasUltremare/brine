@@ -1,14 +1,28 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { cn } from "../brand";
 import { api } from "../lib/api";
 import { useFeedEvent } from "../lib/feed";
 import {
+  backendLabel,
+  contextLabel,
+  fitReason,
+  memoryLabel,
   mergePull,
   modelName,
   pullActive,
   pullPercent,
   pullStep,
+  sortCatalog,
+  verdictLabel,
+  type CatalogModel,
+  type FitView,
   type LocalAIStatus,
+  type LocalCatalog,
   type LocalModel,
+  type Machine,
+  type ModelFacts,
+  type ModelFit,
+  type ModelKind,
   type ModelPull,
 } from "../lib/local-ai";
 import { useReadOnly } from "../lib/me";
@@ -26,6 +40,7 @@ export function LocalAIPanel({ onError }: { onError: (m: string) => void }) {
   const [status, setStatus] = useState<LocalAIStatus | null>(null);
   const [pulls, setPulls] = useState<ModelPull[]>([]);
   const [removing, setRemoving] = useState<LocalModel | null>(null);
+  const [catalog, setCatalog] = useState<LocalCatalog | null>(null);
   const readOnly = useReadOnly();
 
   const load = useCallback(
@@ -39,20 +54,44 @@ export function LocalAIPanel({ onError }: { onError: (m: string) => void }) {
         .catch((e: Error) => onError(e.message)),
     [onError],
   );
-  useEffect(() => load(), [load]);
+  const loadCatalog = useCallback(
+    () =>
+      void api
+        .localCatalog()
+        .then(setCatalog)
+        .catch((e: Error) => onError(e.message)),
+    [onError],
+  );
+  const reload = useCallback(() => {
+    load();
+    loadCatalog();
+  }, [load, loadCatalog]);
+  useEffect(() => reload(), [reload]);
   useFeedEvent(
     "localai.pull",
     useCallback((d: unknown) => setPulls((list) => mergePull(list, d as ModelPull)), []),
   );
-  useFeedEvent("localai.changed", load);
+  useFeedEvent("localai.changed", reload);
 
   if (!status) return <div className="card h-40 animate-pulse opacity-60" />;
 
   const remove = (m: LocalModel) =>
     void api
       .removeLocalModel(m.name)
-      .then(load)
+      .then(reload)
       .catch((e: Error) => onError(e.message));
+  /** Queues a download; resolves to whether it was accepted. */
+  const install = (name: string) =>
+    api
+      .pullLocalModel(name)
+      .then((p) => {
+        setPulls((list) => mergePull(list, p));
+        return true;
+      })
+      .catch((e: Error) => {
+        onError(e.message);
+        return false;
+      });
 
   return (
     <>
@@ -63,23 +102,20 @@ export function LocalAIPanel({ onError }: { onError: (m: string) => void }) {
           and private, but they are much weaker than Claude, GPT or Gemini, and big ones need a lot of memory.
         </span>
       </div>
-      <RuntimeCard status={status} readOnly={readOnly} onError={onError} onChanged={load} />
-      {/* Filled by the hardware detection (GET /api/v1/local-ai/hardware). */}
-      <section className="card p-4" aria-label="This computer" data-slot="local-ai-hardware">
-        <p className="h3 text-[13.5px]">This computer</p>
-        <p className="sub mt-0.5">Soon: memory, graphics card and processor, to know which models fit.</p>
-      </section>
+      <RuntimeCard status={status} readOnly={readOnly} onError={onError} onChanged={reload} />
+      <HardwareCard catalog={catalog} />
       {status.reachable ? (
         <>
-          <InstallCard pulls={pulls} readOnly={readOnly} onError={onError} onPulls={setPulls} />
+          <InstallCard pulls={pulls} readOnly={readOnly} onError={onError} onPulls={setPulls} onInstall={install} />
           <InstalledCard status={status} readOnly={readOnly} onRemove={setRemoving} />
         </>
       ) : null}
-      {/* Filled by the curated list (recommended models and whether they fit). */}
-      <section className="card p-4" aria-label="Recommended models" data-slot="local-ai-recommended">
-        <p className="h3 text-[13.5px]">Recommended models</p>
-        <p className="sub mt-0.5">Soon: a short list of good models, marked by how well they run on this computer.</p>
-      </section>
+      <RecommendedCard
+        catalog={catalog}
+        pulls={pulls}
+        canInstall={status.reachable && !readOnly}
+        onInstall={(name) => void install(name)}
+      />
       {removing ? (
         <ConfirmSheet
           title={`Remove ${removing.name}?`}
@@ -174,27 +210,25 @@ function InstallCard({
   readOnly,
   onError,
   onPulls,
+  onInstall,
 }: {
   pulls: ModelPull[];
   readOnly: boolean;
   onError: (m: string) => void;
   onPulls: (f: (list: ModelPull[]) => ModelPull[]) => void;
+  onInstall: (name: string) => Promise<boolean>;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const name = modelName(text);
   const bad = text.trim() !== "" && name === null;
+  const estimate = useEstimate(name);
   const install = (e: FormEvent) => {
     e.preventDefault();
     if (!name) return;
     setBusy(true);
-    api
-      .pullLocalModel(name)
-      .then((p) => {
-        onPulls((list) => mergePull(list, p));
-        setText("");
-      })
-      .catch((err: Error) => onError(err.message))
+    void onInstall(name)
+      .then((ok) => ok && setText(""))
       .finally(() => setBusy(false));
   };
   const cancel = (p: ModelPull) =>
@@ -235,6 +269,7 @@ function InstallCard({
             Not a model name. Use name:tag, such as qwen3:14b or hf.co/user/repo:Q4_K_M.
           </p>
         ) : null}
+        {name ? <EstimateLine name={name} estimate={estimate} /> : null}
       </form>
       {pulls.length ? (
         <ul className="divide border-t border-[var(--line)]" aria-label="Downloads">
@@ -341,6 +376,189 @@ function InstalledCard({
       ) : (
         <p className="sub px-4 pb-4">No models yet. Install one above.</p>
       )}
+    </section>
+  );
+}
+
+type Estimate = { name: string; view?: FitView; error?: string } | null;
+
+/** useEstimate asks how a typed model would run here, once typing pauses. */
+function useEstimate(name: string | null): Estimate {
+  const [got, setGot] = useState<Estimate>(null);
+  const latest = useRef<string | null>(null);
+  useEffect(() => {
+    latest.current = name;
+    if (!name) return;
+    const t = setTimeout(() => {
+      api
+        .localFit(name)
+        .then((view) => latest.current === name && setGot({ name, view }))
+        .catch((e: Error) => latest.current === name && setGot({ name, error: e.message }));
+    }, 600);
+    return () => clearTimeout(t);
+  }, [name]);
+  return got && got.name === name ? got : null;
+}
+
+function EstimateLine({ name, estimate }: { name: string; estimate: Estimate }) {
+  if (!estimate)
+    return (
+      <p className="sub mt-2 text-[12px]" aria-live="polite">
+        Checking {name}…
+      </p>
+    );
+  if (estimate.error)
+    return (
+      <p className="sub mt-2 text-[12px]" aria-live="polite">
+        No estimate: {estimate.error}
+      </p>
+    );
+  const v = estimate.view;
+  if (!v) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]" aria-live="polite">
+      <FitBadge fit={v.fit} />
+      <span className="sub">
+        {factsLine(v.facts)}
+        {" · "}
+        {fitReason(v.fit)}
+        {v.fit.need_bytes > 0
+          ? ` Needs about ${memoryLabel(v.fit.need_bytes)} with ${contextLabel(v.fit.context)} of context.`
+          : null}
+      </span>
+      {v.facts.tools ? null : (
+        <span className="sub text-[var(--danger)]">It cannot call tools, so coding agents cannot use it.</span>
+      )}
+    </div>
+  );
+}
+
+function FitBadge({ fit }: { fit: ModelFit }) {
+  return (
+    <span className={cn("chip sm", fit.verdict === "unknown" ? "paused" : `fit-${fit.verdict}`)}>
+      <i className="dot" />
+      {verdictLabel(fit.verdict)}
+    </span>
+  );
+}
+
+function factsLine(f: ModelFacts): string {
+  return [f.params, f.quant, formatBytes(f.size_bytes)].filter(Boolean).join(" · ");
+}
+
+const KIND_LABEL: Record<ModelKind, string> = {
+  coding: "Coding",
+  general: "General",
+  reasoning: "Reasoning",
+};
+
+export function HardwareCard({ catalog }: { catalog: LocalCatalog | null }) {
+  if (!catalog) return <div className="card h-24 animate-pulse opacity-60" />;
+  const m: Machine | null = catalog.machine;
+  if (!m)
+    return (
+      <section className="card p-4" aria-label="This computer">
+        <p className="h3 text-[13.5px]">This computer</p>
+        <p className="sub mt-0.5">
+          Brine could not read this computer&rsquo;s hardware, so it cannot say which models fit.
+          {catalog.machine_error ? ` (${catalog.machine_error})` : null}
+        </p>
+      </section>
+    );
+  const gpu = m.backend === "cuda" || m.backend === "rocm" || m.backend === "metal";
+  const cells = [
+    { k: "Runs on", v: backendLabel(m.backend), sub: gpu ? m.gpu : m.cpu },
+    {
+      k: "Memory",
+      v: memoryLabel(m.ram_total_bytes),
+      sub: m.ram_available_bytes > 0 ? `${memoryLabel(m.ram_available_bytes)} free now` : undefined,
+    },
+    gpu
+      ? {
+          k: m.backend === "metal" ? "For the GPU" : "Graphics memory",
+          v: memoryLabel(m.gpu_budget_bytes),
+          sub:
+            m.backend === "metal"
+              ? "The share of memory macOS lets the GPU use"
+              : `of ${memoryLabel(m.vram_total_bytes)}, some kept for the screen`,
+        }
+      : { k: "Processor", v: m.cores ? `${m.cores} cores` : "—", sub: m.cpu },
+  ];
+  return (
+    <section className="card p-4" aria-label="This computer">
+      <p className="h3 text-[13.5px]">This computer</p>
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {cells.map((c) => (
+          <div key={c.k} className="min-w-0">
+            <p className="label">{c.k}</p>
+            <p className="mt-1 font-mono text-[14px] text-[var(--t1)]">{c.v}</p>
+            {c.sub ? <p className="sub trunc text-[11.5px]">{c.sub}</p> : null}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function RecommendedCard({
+  catalog,
+  pulls,
+  canInstall,
+  onInstall,
+}: {
+  catalog: LocalCatalog | null;
+  pulls: ModelPull[];
+  canInstall: boolean;
+  onInstall: (name: string) => void;
+}) {
+  if (!catalog) return <div className="card h-40 animate-pulse opacity-60" />;
+  const pulling = new Set(pulls.filter(pullActive).map((p) => p.name));
+  return (
+    <section className="card" aria-label="Recommended models">
+      <div className="p-4 pb-2">
+        <p className="h3 flex items-center gap-2 text-[13.5px]">
+          Recommended models <BetaTag />
+        </p>
+        <p className="sub mt-0.5">
+          Picked for coding agents: all of them can call tools. Estimated for {contextLabel(catalog.context)} of
+          context, which agents need; it is an estimate, not a promise.
+        </p>
+      </div>
+      <ul className="divide">
+        {sortCatalog(catalog.models).map((m: CatalogModel) => (
+          <li key={m.name} className="srow">
+            <div className="min-w-0 flex-1">
+              <p className="flex flex-wrap items-center gap-2">
+                <span className="h3 text-[13px]">{m.title}</span>
+                <span className="tag">{KIND_LABEL[m.kind]}</span>
+                <FitBadge fit={m.fit} />
+              </p>
+              <p className="sub mt-0.5 font-mono text-[11.5px]">
+                {m.name} · {factsLine(m.facts)}
+              </p>
+              <p className="sub mt-0.5 text-[11.5px]">
+                {fitReason(m.fit)}
+                {m.fit.need_bytes > 0 ? ` Needs about ${memoryLabel(m.fit.need_bytes)}.` : null}
+              </p>
+            </div>
+            {m.installed ? (
+              <span className="tag">Installed</span>
+            ) : pulling.has(m.name) ? (
+              <span className="tag">Downloading</span>
+            ) : (
+              <button
+                type="button"
+                className="btn sm"
+                disabled={!canInstall || m.fit.verdict === "no"}
+                aria-label={`Install ${m.name}`}
+                onClick={() => onInstall(m.name)}
+              >
+                <Icon name="plus" size={13} /> Install
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

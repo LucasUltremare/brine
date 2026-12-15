@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { mergePull, modelName, pullPercent, pullStep, type ModelPull } from "./local-ai";
+import {
+  backendLabel,
+  contextLabel,
+  memoryLabel,
+  mergePull,
+  modelName,
+  pullPercent,
+  pullStep,
+  sortCatalog,
+  verdictLabel,
+  type CatalogModel,
+  type ModelPull,
+  type Verdict,
+} from "./local-ai";
 
 const pull = (p: Partial<ModelPull>): ModelPull => ({
   name: "qwen3:14b",
@@ -49,5 +62,35 @@ describe("mergePull", () => {
     expect(mergePull([newer, b], a)).toEqual([newer, b]);
     const retry = pull({ name: "a:1", started_at: "2026-12-15T11:00:00Z", updated_at: "2026-12-15T09:00:00Z" });
     expect(mergePull([newer], retry)).toEqual([retry]);
+  });
+});
+
+describe("fit display", () => {
+  const model = (name: string, verdict: Verdict, size: number): CatalogModel => ({
+    name,
+    title: name,
+    kind: "general",
+    installed: false,
+    facts: { size_bytes: size, tools: true },
+    fit: { verdict, why: "gpu", need_bytes: size, context: 32768 },
+  });
+  it("puts what runs well first, bigger first", () => {
+    const got = sortCatalog([
+      model("no", "no", 1),
+      model("small", "good", 2),
+      model("tight", "tight", 9),
+      model("big", "good", 5),
+    ]).map((m) => m.name);
+    expect(got).toEqual(["big", "small", "tight", "no"]);
+  });
+  it("names verdicts, backends and context sizes", () => {
+    expect(verdictLabel("good")).toBe("Runs well");
+    expect(verdictLabel("tight")).toBe("At the limit");
+    expect(verdictLabel("no")).toBe("Doesn't fit");
+    expect(backendLabel("metal")).toBe("Apple GPU (Metal)");
+    expect(backendLabel("cpu")).toBe("Processor only");
+    expect(contextLabel(32768)).toBe("32K");
+    expect(memoryLabel(36 * 1024 ** 3)).toBe("36 GB");
+    expect(memoryLabel(1.5 * 1024 ** 3)).toBe("1.5 GB");
   });
 });

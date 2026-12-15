@@ -171,3 +171,24 @@ func TestLocalAIMissing(t *testing.T) {
 		t.Fatalf("status: %d", code)
 	}
 }
+
+func TestLocalAICatalogAndFit(t *testing.T) {
+	ts, _ := localAIServer(t, true)
+	call(t, ts, "PATCH", "/api/v1/local-ai/settings", `{"url":"`+fakeOllama(t).URL+`"}`)
+	code, body := call(t, ts, "GET", "/api/v1/local-ai/catalog", "")
+	models, _ := body["models"].([]any)
+	if code != 200 || len(models) == 0 || body["machine"] != nil || body["context"] != float64(localai.DefaultContext) {
+		t.Fatalf("catalog: %d %v", code, body)
+	}
+	first, _ := models[0].(map[string]any)
+	if fit, _ := first["fit"].(map[string]any); fit["verdict"] != "unknown" {
+		t.Fatalf("fit without hardware: %v", first)
+	}
+	code, body = call(t, ts, "POST", "/api/v1/local-ai/fit", `{"name":"qwen3:14b"}`)
+	if code != 200 || body["source"] != "catalog" || body["name"] != "qwen3:14b" {
+		t.Fatalf("fit: %d %v", code, body)
+	}
+	if code, _ := call(t, ts, "POST", "/api/v1/local-ai/fit", `{"name":"evil.example/a/b:1"}`); code != 400 {
+		t.Fatalf("other registry: %d", code)
+	}
+}

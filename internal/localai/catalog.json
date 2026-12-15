@@ -1,0 +1,224 @@
+{
+  "version": 1,
+  "checked": "2026-12-15",
+  "models": [
+    {
+      "name": "qwen3:4b",
+      "title": "Qwen3 4B",
+      "kind": "general",
+      "facts": {
+        "size_bytes": 2497280480,
+        "family": "qwen3",
+        "params": "4.0B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 36,
+        "context_max": 262144,
+        "kv_bytes_per_token": 147456
+      }
+    },
+    {
+      "name": "qwen3:8b",
+      "title": "Qwen3 8B",
+      "kind": "general",
+      "facts": {
+        "size_bytes": 5225374496,
+        "family": "qwen3",
+        "params": "8.2B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 36,
+        "context_max": 40960,
+        "kv_bytes_per_token": 147456
+      }
+    },
+    {
+      "name": "qwen3:14b",
+      "title": "Qwen3 14B",
+      "kind": "general",
+      "facts": {
+        "size_bytes": 9276184896,
+        "family": "qwen3",
+        "params": "14.8B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 40,
+        "context_max": 40960,
+        "kv_bytes_per_token": 163840
+      }
+    },
+    {
+      "name": "qwen3:30b",
+      "title": "Qwen3 30B-A3B",
+      "kind": "general",
+      "facts": {
+        "size_bytes": 18556685856,
+        "family": "qwen3moe",
+        "params": "30.5B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 48,
+        "context_max": 262144,
+        "kv_bytes_per_token": 98304,
+        "experts": 128,
+        "experts_used": 8
+      }
+    },
+    {
+      "name": "qwen3:32b",
+      "title": "Qwen3 32B",
+      "kind": "general",
+      "facts": {
+        "size_bytes": 20201240160,
+        "family": "qwen3",
+        "params": "32.8B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 64,
+        "context_max": 40960,
+        "kv_bytes_per_token": 262144
+      }
+    },
+    {
+      "name": "qwen3-coder:30b",
+      "title": "Qwen3-Coder 30B-A3B",
+      "kind": "coding",
+      "facts": {
+        "size_bytes": 18556688736,
+        "family": "qwen3moe",
+        "params": "30.5B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 48,
+        "context_max": 262144,
+        "kv_bytes_per_token": 98304,
+        "experts": 128,
+        "experts_used": 8
+      }
+    },
+    {
+      "name": "devstral:24b",
+      "title": "Devstral 24B",
+      "kind": "coding",
+      "facts": {
+        "size_bytes": 14333909728,
+        "family": "llama",
+        "params": "23.6B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 40,
+        "context_max": 131072,
+        "kv_bytes_per_token": 163840
+      }
+    },
+    {
+      "name": "qwen2.5-coder:7b",
+      "title": "Qwen2.5-Coder 7B",
+      "kind": "coding",
+      "facts": {
+        "size_bytes": 4683074048,
+        "family": "qwen2",
+        "params": "7.6B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 28,
+        "context_max": 32768,
+        "kv_bytes_per_token": 57344
+      }
+    },
+    {
+      "name": "qwen2.5-coder:14b",
+      "title": "Qwen2.5-Coder 14B",
+      "kind": "coding",
+      "facts": {
+        "size_bytes": 8988110784,
+        "family": "qwen2",
+        "params": "14.8B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 48,
+        "context_max": 32768,
+        "kv_bytes_per_token": 196608
+      }
+    },
+    {
+      "name": "qwen2.5-coder:32b",
+      "title": "Qwen2.5-Coder 32B",
+      "kind": "coding",
+      "facts": {
+        "size_bytes": 19851336384,
+        "family": "qwen2",
+        "params": "32.8B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 64,
+        "context_max": 32768,
+        "kv_bytes_per_token": 262144
+      }
+    },
+    {
+      "name": "gpt-oss:20b",
+      "title": "gpt-oss 20B",
+      "kind": "reasoning",
+      "facts": {
+        "size_bytes": 13793422816,
+        "family": "gpt-oss",
+        "params": "20.9B",
+        "quant": "MXFP4",
+        "tools": true,
+        "layers": 24,
+        "context_max": 131072,
+        "kv_bytes_per_token": 49152,
+        "experts": 32,
+        "experts_used": 4
+      }
+    },
+    {
+      "name": "gpt-oss:120b",
+      "title": "gpt-oss 120B",
+      "kind": "reasoning",
+      "facts": {
+        "size_bytes": 65369800832,
+        "family": "gpt-oss",
+        "params": "116.8B",
+        "quant": "MXFP4",
+        "tools": true,
+        "layers": 36,
+        "context_max": 131072,
+        "kv_bytes_per_token": 73728,
+        "experts": 128,
+        "experts_used": 4
+      }
+    },
+    {
+      "name": "mistral-small3.2:24b",
+      "title": "Mistral Small 3.2 24B",
+      "kind": "general",
+      "facts": {
+        "size_bytes": 15177369888,
+        "family": "mistral3",
+        "params": "24.0B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 40,
+        "context_max": 131072,
+        "kv_bytes_per_token": 163840
+      }
+    },
+    {
+      "name": "llama3.1:8b",
+      "title": "Llama 3.1 8B",
+      "kind": "general",
+      "facts": {
+        "size_bytes": 4920738944,
+        "family": "llama",
+        "params": "8.0B",
+        "quant": "Q4_K_M",
+        "tools": true,
+        "layers": 32,
+        "context_max": 131072,
+        "kv_bytes_per_token": 131072
+      }
+    }
+  ]
+}

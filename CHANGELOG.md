@@ -10,6 +10,11 @@ version is listed as unreleased.
   the installed ones. Ollama runs on this computer, outside the containers; when it is
   missing the tab says how to install it. Brine calls it only while you use the tab. Every
   change is in the audit log.
+- Local AI (beta) recommends models: a short list picked for coding agents (all can call
+  tools), each marked **Runs well**, **At the limit** or **Doesn't fit** for this computer,
+  with an Install button. Typing any model name shows the same estimate before downloading.
+  The estimate counts the weights and a 32K context, read from the model's registry; on a
+  Mac only the share of memory macOS gives the GPU counts.
 
 ## 0.3.4 (2026-12-15)
 

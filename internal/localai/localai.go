@@ -1,6 +1,7 @@
 // Package localai manages local AI models (beta) through Ollama running on
 // this computer: is it there, which models are installed, download (with
-// progress, one at a time, cancellable) and remove.
+// progress, one at a time, cancellable) and remove; and which models suit
+// this computer (a curated list, and an estimate for any model).
 //
 // Ollama runs on the host, not in a container: that is where the GPU works
 // (on macOS the containers' VM has no Metal at all). Brine only calls it
@@ -76,10 +77,16 @@ type Service struct {
 	Log     *slog.Logger
 	// HTTP is the client for Ollama (nil: one without overall timeout).
 	HTTP *http.Client
+	// Machine reports this computer's hardware for the fit estimates (nil:
+	// not available, and every estimate is "unknown").
+	Machine func(ctx context.Context) (Machine, error)
+	// Registry reads facts of models outside the catalog (nil: the real ones).
+	Registry *Registry
 
 	mu      sync.Mutex
 	pulls   []*pull // in arrival order
 	working bool    // the download worker is running
+	facts   map[string]cachedFacts
 }
 
 // PullStatus is one download, as the API and events show it.
@@ -405,4 +412,132 @@ func (s *Service) progress(p *pull, l PullLine) {
 		p.sent = now
 		s.publish(EventPull, p.PullStatus)
 	}
+}
+
+// CatalogModel is one recommended model with its estimate here.
+type CatalogModel struct {
+	CatalogEntry
+	Fit       Fit  `json:"fit"`
+	Installed bool `json:"installed"`
+}
+
+// CatalogView is GET /api/v1/local-ai/catalog.
+type CatalogView struct {
+	// Machine is this computer as the estimate sees it (nil: not known).
+	Machine      *Machine       `json:"machine"`
+	MachineError string         `json:"machine_error,omitempty"`
+	Context      int            `json:"context"`
+	Checked      string         `json:"checked"`
+	Models       []CatalogModel `json:"models"`
+}
+
+// FitView is POST /api/v1/local-ai/fit.
+type FitView struct {
+	Name  string `json:"name"`
+	Facts Facts  `json:"facts"`
+	Fit   Fit    `json:"fit"`
+	// Source is where the facts came from: "catalog" or "registry".
+	Source string `json:"source"`
+}
+
+const (
+	factsTTL   = time.Hour
+	maxFacts   = 200
+	lookupTime = 30 * time.Second
+)
+
+type cachedFacts struct {
+	f  Facts
+	at time.Time
+}
+
+// machine asks the hardware detection, with the GPU budget applied.
+func (s *Service) machine(ctx context.Context) (*Machine, error) {
+	if s.Machine == nil {
+		return nil, errors.New("hardware detection is not available")
+	}
+	m, err := s.Machine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := m.Budget()
+	return &b, nil
+}
+
+// Catalog lists the recommended models with how each would run here.
+func (s *Service) Catalog(ctx context.Context) (CatalogView, error) {
+	c, err := LoadCatalog()
+	if err != nil {
+		return CatalogView{}, err
+	}
+	v := CatalogView{Context: DefaultContext, Checked: c.Checked, Models: make([]CatalogModel, 0, len(c.Models))}
+	if v.Machine, err = s.machine(ctx); err != nil {
+		v.MachineError = err.Error()
+	}
+	installed := map[string]bool{}
+	if ms, err := s.client(s.URL(ctx)).Models(ctx); err == nil {
+		for _, m := range ms {
+			installed[m.Name] = true
+		}
+	}
+	for _, e := range c.Models {
+		v.Models = append(v.Models, CatalogModel{CatalogEntry: e, Fit: Estimate(e.Facts, v.Machine, DefaultContext), Installed: installed[e.Name]})
+	}
+	return v, nil
+}
+
+// FitFor estimates any model by name: from the catalog when it is there,
+// else from its registry (only the Ollama library and Hugging Face).
+func (s *Service) FitFor(ctx context.Context, name string) (FitView, error) {
+	n, err := NormalizeName(name)
+	if err != nil {
+		return FitView{}, err
+	}
+	v := FitView{Name: n, Source: "catalog"}
+	if c, err := LoadCatalog(); err == nil {
+		if i := slices.IndexFunc(c.Models, func(e CatalogEntry) bool { return e.Name == n }); i >= 0 {
+			v.Facts = c.Models[i].Facts
+		}
+	}
+	if v.Facts.SizeBytes == 0 {
+		v.Source = "registry"
+		if v.Facts, err = s.lookup(ctx, n); err != nil {
+			return FitView{}, err
+		}
+	}
+	m, _ := s.machine(ctx)
+	v.Fit = Estimate(v.Facts, m, DefaultContext)
+	return v, nil
+}
+
+// lookup reads a model's facts from its registry, remembering them a while.
+func (s *Service) lookup(ctx context.Context, name string) (Facts, error) {
+	s.mu.Lock()
+	if c, ok := s.facts[name]; ok && time.Since(c.at) < factsTTL {
+		s.mu.Unlock()
+		return c.f, nil
+	}
+	s.mu.Unlock()
+	reg := s.Registry
+	if reg == nil {
+		reg = &Registry{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, lookupTime)
+	defer cancel()
+	f, err := reg.Lookup(ctx, name)
+	switch {
+	case errors.Is(err, ErrModelMissing):
+		return Facts{}, fmt.Errorf("%w: the registry has no model called %s", ErrNotFound, name)
+	case errors.Is(err, ErrNoRegistry):
+		return Facts{}, fmt.Errorf("%w: %v", ErrInput, err)
+	case err != nil:
+		return Facts{}, fmt.Errorf("%w: could not read %s from its registry: %v", ErrUnavailable, name, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.facts == nil || len(s.facts) >= maxFacts {
+		s.facts = map[string]cachedFacts{}
+	}
+	s.facts[name] = cachedFacts{f, time.Now()}
+	return f, nil
 }

@@ -11,7 +11,7 @@ import type {
   NewMemory,
   Written,
 } from "./memory";
-import type { LocalAIStatus, ModelPull } from "./local-ai";
+import type { FitView, LocalAIStatus, LocalCatalog, ModelPull } from "./local-ai";
 import type { Diff, NewTask, Task } from "./tasks";
 
 export class ApiError extends Error {
@@ -518,6 +518,8 @@ export const api = {
   localPulls: () => call<ModelPull[]>("GET", "/api/v1/local-ai/pulls"),
   /** Stops a waiting or running download, or clears a finished one. */
   cancelLocalPull: (name: string) => call<ModelPull>("DELETE", `/api/v1/local-ai/pulls/${modelPath(name)}`),
+  localCatalog: () => call<LocalCatalog>("GET", "/api/v1/local-ai/catalog"),
+  localFit: (name: string) => call<FitView>("POST", "/api/v1/local-ai/fit", { name }, 45_000),
   setLocalAI: (url: string) => call<{ url: string }>("PATCH", "/api/v1/local-ai/settings", { url }),
   checkWatch: () => call<{ updates: RepoUpdate[]; status: WatchStatus }>("POST", "/api/v1/watch/check"),
   pushKey: () => call<{ key: string; available: boolean }>("GET", "/api/v1/push/key"),

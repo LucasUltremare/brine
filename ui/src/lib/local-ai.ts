@@ -100,3 +100,146 @@ export function mergePull(list: ModelPull[], p: ModelPull): ModelPull[] {
   if (old.updated_at > p.updated_at && old.started_at === p.started_at) return list;
   return list.map((x, j) => (j === i ? p : x));
 }
+
+/** This computer as the fit estimate sees it (localai.Machine), in bytes. */
+export interface Machine {
+  /** cuda, rocm, metal or cpu. */
+  backend: string;
+  cpu?: string;
+  cores?: number;
+  gpu?: string;
+  ram_total_bytes: number;
+  ram_available_bytes: number;
+  vram_total_bytes: number;
+  vram_free_bytes: number;
+  gpu_budget_bytes: number;
+}
+
+/** What Brine knows about a model before downloading it (localai.Facts). */
+export interface ModelFacts {
+  size_bytes: number;
+  family?: string;
+  params?: string;
+  quant?: string;
+  tools: boolean;
+  layers?: number;
+  context_max?: number;
+  kv_bytes_per_token?: number;
+  experts?: number;
+  experts_used?: number;
+}
+
+export type Verdict = "good" | "tight" | "no" | "unknown";
+export type FitWhy = "gpu" | "split" | "cpu" | "cpu_slow" | "memory" | "too_big" | "no_facts" | "no_detect";
+
+/** How a model would run here (localai.Fit). */
+export interface ModelFit {
+  verdict: Verdict;
+  why: FitWhy;
+  need_bytes: number;
+  context: number;
+}
+
+export type ModelKind = "coding" | "general" | "reasoning";
+
+export interface CatalogModel {
+  name: string;
+  title: string;
+  kind: ModelKind;
+  facts: ModelFacts;
+  fit: ModelFit;
+  installed: boolean;
+}
+
+/** GET /api/v1/local-ai/catalog. */
+export interface LocalCatalog {
+  machine: Machine | null;
+  machine_error?: string;
+  context: number;
+  checked: string;
+  models: CatalogModel[];
+}
+
+/** POST /api/v1/local-ai/fit. */
+export interface FitView {
+  name: string;
+  facts: ModelFacts;
+  fit: ModelFit;
+  source: "catalog" | "registry";
+}
+
+/** verdictLabel is the badge of an estimate. */
+export function verdictLabel(v: Verdict): string {
+  switch (v) {
+    case "good":
+      return "Runs well";
+    case "tight":
+      return "At the limit";
+    case "no":
+      return "Doesn't fit";
+    default:
+      return "Unknown";
+  }
+}
+
+/** fitReason says why, in a sentence. */
+export function fitReason(f: ModelFit): string {
+  switch (f.why) {
+    case "gpu":
+      return "Fits in the graphics memory.";
+    case "split":
+      return "Only part fits in the graphics memory; the rest runs on the processor, slower.";
+    case "cpu":
+      return "Runs on the processor at a usable speed.";
+    case "cpu_slow":
+      return "Fits in memory, but on the processor it answers slowly.";
+    case "memory":
+      return "Needs nearly all of the free memory: close other apps first.";
+    case "too_big":
+      return "Needs more memory than this computer has.";
+    case "no_facts":
+      return "Its size is not known.";
+    case "no_detect":
+      return "This computer's hardware is not known yet.";
+  }
+}
+
+/** backendLabel names how models run here. */
+export function backendLabel(b: string): string {
+  switch (b) {
+    case "cuda":
+      return "NVIDIA GPU (CUDA)";
+    case "rocm":
+      return "AMD GPU (ROCm)";
+    case "metal":
+      return "Apple GPU (Metal)";
+    default:
+      return "Processor only";
+  }
+}
+
+const VERDICT_ORDER: Record<Verdict, number> = { good: 0, tight: 1, unknown: 2, no: 3 };
+
+/** sortCatalog puts what runs well first, the biggest of each group first: within a group, bigger is better. */
+export function sortCatalog(models: CatalogModel[]): CatalogModel[] {
+  return [...models].sort(
+    (a, b) =>
+      VERDICT_ORDER[a.fit.verdict] - VERDICT_ORDER[b.fit.verdict] ||
+      b.facts.size_bytes - a.facts.size_bytes ||
+      a.name.localeCompare(b.name),
+  );
+}
+
+/** contextLabel writes a context size the short way: 32768 is "32K". */
+export function contextLabel(tokens: number): string {
+  return tokens >= 1024 ? `${Math.round(tokens / 1024)}K` : String(tokens);
+}
+
+/**
+ * memoryLabel writes memory as computers label it (a "36 GB" Mac has 36 GiB).
+ * Download sizes keep formatBytes, as the Ollama library shows them.
+ */
+export function memoryLabel(bytes: number): string {
+  const gb = bytes / 1024 ** 3;
+  return gb >= 10 ? `${Math.round(gb)} GB` : `${gb.toFixed(1)} GB`;
+}

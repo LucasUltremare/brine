@@ -20,6 +20,9 @@ func (s *Server) localAIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/local-ai/pulls/{name...}",
 		s.auditedFunc("cancel_local_model_pull", modelTarget, s.cancelLocalPull))
 	mux.HandleFunc("PATCH /api/v1/local-ai/settings", s.patchLocalAI)
+	mux.HandleFunc("GET /api/v1/local-ai/catalog", s.localCatalog)
+	// An estimate changes nothing, so view-only devices may ask too.
+	mux.HandleFunc("POST /api/v1/local-ai/fit", s.localFit)
 }
 
 func modelTarget(r *http.Request) string { return r.PathValue("name") }
@@ -136,4 +139,36 @@ func (s *Server) patchLocalAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, got)
+}
+
+func (s *Server) localCatalog(w http.ResponseWriter, r *http.Request) {
+	if !s.localAIReady(w) {
+		return
+	}
+	v, err := s.LocalAI.Catalog(r.Context())
+	if err != nil {
+		localAIErr(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+// localFit: POST {"name": "..."} estimates how that model would run here.
+func (s *Server) localFit(w http.ResponseWriter, r *http.Request) {
+	if !s.localAIReady(w) {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	v, err := s.LocalAI.FitFor(r.Context(), req.Name)
+	if err != nil {
+		localAIErr(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
 }
