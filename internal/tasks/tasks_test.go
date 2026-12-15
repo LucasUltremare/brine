@@ -254,6 +254,7 @@ func TestQueueBadInput(t *testing.T) {
 		{Project: "nope", Prompt: "x"},
 		{Project: "api", Prompt: "x", CLI: "vim"},
 		{Project: "api", Prompt: "x", CLI: "shell"},
+		{Project: "api", Prompt: "x", CLI: "local"},
 		{Project: "api", Prompt: "x", TimeoutMin: -1},
 		{Project: "api", Prompt: "x", TimeoutMin: 100000},
 		{Project: "api", Prompt: "x", Title: "two\nlines"},

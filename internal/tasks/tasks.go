@@ -211,6 +211,9 @@ func (s *Scheduler) Queue(ctx context.Context, req QueueRequest) (store.Task, er
 	if !session.CLIs[req.CLI] || req.CLI == "shell" {
 		return store.Task{}, fmt.Errorf("%w: unknown cli %q", ErrBadRequest, req.CLI)
 	}
+	if req.CLI == session.CLILocal { // it needs a model, which tasks do not carry
+		return store.Task{}, fmt.Errorf("%w: tasks cannot run on a local model yet", ErrBadRequest)
+	}
 	if req.Project == session.AgentProject {
 		return store.Task{}, fmt.Errorf("%w: tasks cannot run in the Brine agent's own project", ErrBadRequest)
 	}
