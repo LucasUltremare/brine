@@ -11,7 +11,15 @@ import type {
   NewMemory,
   Written,
 } from "./memory";
-import type { FitView, HardwareReport, LocalAIStatus, LocalCatalog, ModelPull, SessionModels } from "./local-ai";
+import type {
+  FitView,
+  HardwareReport,
+  LocalAIStatus,
+  LocalCatalog,
+  ModelPull,
+  OtherRuntime,
+  SessionModels,
+} from "./local-ai";
 import type { Diff, NewTask, Task } from "./tasks";
 
 export class ApiError extends Error {
@@ -524,6 +532,9 @@ export const api = {
   localPulls: () => call<ModelPull[]>("GET", "/api/v1/local-ai/pulls"),
   /** Stops a waiting or running download, or clears a finished one. */
   cancelLocalPull: (name: string) => call<ModelPull>("DELETE", `/api/v1/local-ai/pulls/${modelPath(name)}`),
+  localOther: () => call<OtherRuntime>("GET", "/api/v1/local-ai/other"),
+  /** "" removes the server. */
+  setLocalOther: (url: string) => call<{ url: string }>("PATCH", "/api/v1/local-ai/other", { url }),
   localSessionModels: () => call<SessionModels>("GET", "/api/v1/local-ai/session-models"),
   localCatalog: () => call<LocalCatalog>("GET", "/api/v1/local-ai/catalog"),
   /** The hardware detection; refresh detects again (nvidia-smi and friends). */

@@ -140,6 +140,15 @@ export function splitSessionModels(ms: SessionModel[]): { usable: SessionModel[]
   return { usable: ms.filter((m) => m.tools), other: ms.filter((m) => !m.tools) };
 }
 
+/** GET /api/v1/local-ai/other: an OpenAI-compatible server (LM Studio, llama-server), listed only. */
+export interface OtherRuntime {
+  /** "" when none is set. */
+  url: string;
+  reachable: boolean;
+  error?: string;
+  models: { id: string; owned_by?: string }[];
+}
+
 /** GET /api/v1/local-ai/hardware (hwinfo.Report): the raw detection. */
 export interface HardwareReport {
   os: string;

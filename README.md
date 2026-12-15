@@ -114,6 +114,13 @@ context (Brine makes a copy of the model with that setting, `<model>-brine-32k`,
 shares its weights), and Ollama 0.14 or later is needed. It is experimental: local models
 are much weaker than Claude.
 
+Settings → Local AI → **Other runtimes (beta)** takes the address of a server with the
+OpenAI-compatible API (LM Studio, llama.cpp's `llama-server`) and lists its models. Brine
+does not install or remove them, and sessions and the chat use Ollama only: Claude Code
+speaks Anthropic's Messages API, and Brine cannot check such a server's tool support or set
+its context. Brine does not run Ollama in a container for you either (it would need GPU
+passthrough per runtime and vendor); install it on the host.
+
 ## Develop
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.

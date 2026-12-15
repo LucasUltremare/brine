@@ -133,3 +133,17 @@ describe("LocalChatNote", () => {
     expect(html).toContain("qwen3:14b");
   });
 });
+
+describe("OtherRuntimeView", () => {
+  it("lists an OpenAI-compatible server's models, read-only", async () => {
+    const { OtherRuntimeView } = await import("./local-ai");
+    const other = { url: "http://127.0.0.1:1234", reachable: true, models: [{ id: "qwen2.5-coder-14b" }] };
+    const html = renderToStaticMarkup(
+      <OtherRuntimeView other={other} url={other.url} onUrl={() => {}} onSave={() => {}} onCheck={() => {}} readOnly />,
+    );
+    expect(html).toContain("Beta");
+    expect(html).toContain("qwen2.5-coder-14b");
+    expect(html).toContain("1 model");
+    expect(html).not.toContain("Install");
+  });
+});

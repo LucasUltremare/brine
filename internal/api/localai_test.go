@@ -211,3 +211,21 @@ func TestLocalSessionModels(t *testing.T) {
 		t.Fatalf("local session while off: %d", code)
 	}
 }
+
+func TestLocalOtherRuntime(t *testing.T) {
+	ts, _ := localAIServer(t, true)
+	lm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"qwen2.5-coder-14b"}]}`)
+	}))
+	defer lm.Close()
+	if code, _ := call(t, ts, "PATCH", "/api/v1/local-ai/other", `{"url":"http://x/v1/models"}`); code != 400 {
+		t.Fatalf("bad url: %d", code)
+	}
+	if code, body := call(t, ts, "PATCH", "/api/v1/local-ai/other", `{"url":"`+lm.URL+`/v1"}`); code != 200 || body["url"] != lm.URL {
+		t.Fatalf("set: %d %v", code, body)
+	}
+	code, body := call(t, ts, "GET", "/api/v1/local-ai/other", "")
+	if models, _ := body["models"].([]any); code != 200 || body["reachable"] != true || len(models) != 1 {
+		t.Fatalf("other: %d %v", code, body)
+	}
+}

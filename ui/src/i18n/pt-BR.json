@@ -1118,5 +1118,11 @@
   "Not listed because they cannot call tools: {0}.": "Fora da lista porque não sabem chamar ferramentas: {0}.",
   "Local (beta)": "Local (beta)",
   "Choose a local model first.": "Escolha um modelo local primeiro.",
-  "Experimental: this conversation runs on a local model{0}. Its answers are much worse than Claude’s, and it can get Brine’s tools wrong: check what it does before you approve.": "Experimental: esta conversa roda num modelo local{0}. As respostas são bem piores que as do Claude, e ele pode usar errado as ferramentas do Brine: confira o que ele faz antes de aprovar."
+  "Experimental: this conversation runs on a local model{0}. Its answers are much worse than Claude’s, and it can get Brine’s tools wrong: check what it does before you approve.": "Experimental: esta conversa roda num modelo local{0}. As respostas são bem piores que as do Claude, e ele pode usar errado as ferramentas do Brine: confira o que ele faz antes de aprovar.",
+  "Other runtimes": "Outros runtimes",
+  "A server with the OpenAI-compatible API, such as LM Studio or llama.cpp’s llama-server. Brine only lists its models: install and remove them in that app. Sessions and the chat use Ollama for now.": "Um servidor com a API compatível com a OpenAI, como o LM Studio ou o llama-server do llama.cpp. O Brine só lista os modelos dele: instale e remova pelo próprio app. Sessões e o chat usam o Ollama por enquanto.",
+  "{0} model": "{0} modelo",
+  "{0} models": "{0} modelos",
+  "Not reachable": "Não responde",
+  "http://127.0.0.1:1234": "http://127.0.0.1:1234"
 }

@@ -25,11 +25,12 @@ import {
   type ModelFit,
   type ModelKind,
   type ModelPull,
+  type OtherRuntime,
   type SessionModels,
   splitSessionModels,
 } from "../lib/local-ai";
 import { useReadOnly } from "../lib/me";
-import { formatBytes } from "../lib/sessions";
+import { formatBytes, plural } from "../lib/sessions";
 import { ConfirmSheet } from "./dialogs";
 import { Icon } from "./icons";
 
@@ -239,6 +240,7 @@ export function LocalAIPanel({ onError }: { onError: (m: string) => void }) {
         canInstall={status.reachable && !readOnly}
         onInstall={(name) => void install(name)}
       />
+      <OtherRuntimeCard readOnly={readOnly} onError={onError} />
       {removing ? (
         <ConfirmSheet
           title={`Remove ${removing.name}?`}
@@ -250,6 +252,95 @@ export function LocalAIPanel({ onError }: { onError: (m: string) => void }) {
         />
       ) : null}
     </>
+  );
+}
+
+/** Other runtimes (beta): an OpenAI-compatible server whose models Brine lists. */
+function OtherRuntimeCard({ readOnly, onError }: { readOnly: boolean; onError: (m: string) => void }) {
+  const [other, setOther] = useState<OtherRuntime | null>(null);
+  const [url, setUrl] = useState("");
+  const load = useCallback(
+    () =>
+      void api
+        .localOther()
+        .then((o) => {
+          setOther(o);
+          setUrl(o.url);
+        })
+        .catch((e: Error) => onError(e.message)),
+    [onError],
+  );
+  useEffect(() => load(), [load]);
+  if (!other) return null;
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    void api
+      .setLocalOther(url.trim())
+      .then(load)
+      .catch((err: Error) => onError(err.message));
+  };
+  return <OtherRuntimeView other={other} url={url} onUrl={setUrl} onSave={save} onCheck={load} readOnly={readOnly} />;
+}
+
+export function OtherRuntimeView({
+  other,
+  url,
+  onUrl,
+  onSave,
+  onCheck,
+  readOnly,
+}: {
+  other: OtherRuntime;
+  url: string;
+  onUrl: (v: string) => void;
+  onSave: (e: FormEvent) => void;
+  onCheck: () => void;
+  readOnly: boolean;
+}) {
+  return (
+    <section className="card" aria-label="Other runtimes">
+      <div className="p-4 pb-2">
+        <p className="h3 flex items-center gap-2 text-[13.5px]">
+          Other runtimes <BetaTag />
+        </p>
+        <p className="sub mt-0.5">
+          A server with the OpenAI-compatible API, such as LM Studio or llama.cpp&rsquo;s llama-server. Brine only lists
+          its models: install and remove them in that app. Sessions and the chat use Ollama for now.
+        </p>
+      </div>
+      {other.url ? (
+        <div className="srow">
+          <span className="ic">
+            <Icon name={other.reachable ? "check" : "warn"} size={16} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="h3 text-[13px]">{other.reachable ? plural(other.models.length, "model") : "Not reachable"}</p>
+            <p className="sub mt-0.5 font-mono text-[11.5px]">
+              {other.reachable ? other.models.map((m) => m.id).join(", ") || "—" : (other.error ?? other.url)}
+            </p>
+          </div>
+          <button type="button" className="btn sm ghost" onClick={onCheck}>
+            <Icon name="refresh" size={13} /> Check again
+          </button>
+        </div>
+      ) : null}
+      <form className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] px-4 py-3" onSubmit={onSave}>
+        <label className="sub text-[12px]" htmlFor="openai-url">
+          Address
+        </label>
+        <input
+          id="openai-url"
+          className="field h-8 min-w-0 flex-1 font-mono text-[12px]"
+          value={url}
+          disabled={readOnly}
+          placeholder="http://127.0.0.1:1234"
+          onChange={(e) => onUrl(e.target.value)}
+        />
+        <button type="submit" className="btn sm" disabled={readOnly || url.trim() === other.url}>
+          {url.trim() === "" && other.url ? "Remove" : "Save"}
+        </button>
+      </form>
+    </section>
   );
 }
 

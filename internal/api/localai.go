@@ -25,6 +25,42 @@ func (s *Server) localAIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/local-ai/fit", s.localFit)
 	// The models a local session can run (new-session dialog, chat).
 	mux.HandleFunc("GET /api/v1/local-ai/session-models", s.localSessionModels)
+	// Other runtimes (beta): an OpenAI-compatible server, listed only.
+	mux.HandleFunc("GET /api/v1/local-ai/other", s.getLocalOther)
+	mux.HandleFunc("PATCH /api/v1/local-ai/other", s.patchLocalOther)
+}
+
+func (s *Server) getLocalOther(w http.ResponseWriter, r *http.Request) {
+	if !s.localAIReady(w) {
+		return
+	}
+	writeJSON(w, 200, s.LocalAI.OtherRuntime(r.Context()))
+}
+
+// patchLocalOther: PATCH {"url": "..."} sets the OpenAI-compatible server
+// ("" removes it).
+func (s *Server) patchLocalOther(w http.ResponseWriter, r *http.Request) {
+	if !s.localAIReady(w) {
+		return
+	}
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	got, err := s.LocalAI.SetOpenAIURL(r.Context(), req.URL)
+	outcome, url := "ok", got
+	if err != nil {
+		outcome, url = "failed: "+err.Error(), req.URL
+	}
+	s.auditUser(r.Context(), who(r), "set_local_ai_other", "", "url="+url, outcome)
+	if err != nil {
+		localAIErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"url": got})
 }
 
 // localSessionModels lists the installed models with whether they can call
