@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import {
@@ -149,18 +150,20 @@ export function BrinePage({
             <Icon name="plus" size={17} />
           </button>
         </header>
-        {route.tab === "shell" ? (
-          <MachineView onError={onError} />
-        ) : (
-          <ChatView
-            key={route.thread ?? "new"}
-            ov={ov}
-            chat={chat}
-            threadId={route.thread}
-            onThread={(id) => navigate(`/brine/c/${encodeURIComponent(id)}`)}
-            onError={onError}
-          />
-        )}
+        <div key={route.tab} className="view-in flex min-h-0 flex-1 flex-col">
+          {route.tab === "shell" ? (
+            <MachineView onError={onError} />
+          ) : (
+            <ChatView
+              key={route.thread ?? "new"}
+              ov={ov}
+              chat={chat}
+              threadId={route.thread}
+              onThread={(id) => navigate(`/brine/c/${encodeURIComponent(id)}`)}
+              onError={onError}
+            />
+          )}
+        </div>
       </section>
       <aside className="side hidden w-[272px] shrink-0 flex-col xl:flex" aria-label="Conversations">
         <div className="-mx-1 mb-2 max-h-[60%] shrink-0 overflow-auto empty:hidden">
@@ -227,8 +230,8 @@ export function ThreadList({
         <p className="sub px-2.5 py-3">Nothing yet. What you ask Brine stays here.</p>
       ) : (
         <ul className="space-y-0.5 overflow-auto">
-          {threads.map((t) => (
-            <li key={t.id} className="group relative">
+          {threads.map((t, i) => (
+            <li key={t.id} className="list-item-in group relative" style={{ "--i": i } as CSSProperties}>
               <button
                 type="button"
                 aria-current={t.id === current ? "page" : undefined}
@@ -470,7 +473,7 @@ function Welcome({
             disabled={disabled}
             onClick={() => onPick(s.text)}
             className="suggest"
-            style={{ animationDelay: `${80 + i * 60}ms` }}
+            style={{ animationDelay: `${40 + i * 35}ms` }}
           >
             <Icon name={s.icon} size={15} />
             <span>{s.text}</span>
@@ -968,33 +971,35 @@ export function BrineDock({ onError }: { onError: (m: string) => void }) {
           <Icon name="x" size={16} />
         </button>
       </header>
-      {list ? (
-        <div className="scroll px-2 py-2">
-          <ThreadList
+      <div key={list ? "list" : d.tab} className="view-in flex min-h-0 flex-1 flex-col">
+        {list ? (
+          <div className="scroll px-2 py-2">
+            <ThreadList
+              ov={ov}
+              current={d.thread}
+              onOpen={(id) => {
+                setList(false);
+                dock.set({ tab: "chat", thread: id });
+              }}
+              onDeleted={(id) => id === d.thread && dock.set({ thread: null })}
+              onError={onError}
+              bare
+            />
+          </div>
+        ) : d.tab === "shell" ? (
+          <MachineView onError={onError} />
+        ) : (
+          <ChatView
+            key={d.thread ?? "new"}
             ov={ov}
-            current={d.thread}
-            onOpen={(id) => {
-              setList(false);
-              dock.set({ tab: "chat", thread: id });
-            }}
-            onDeleted={(id) => id === d.thread && dock.set({ thread: null })}
+            chat={chat}
+            threadId={d.thread}
+            onThread={(id) => dock.set({ thread: id })}
             onError={onError}
-            bare
+            narrow
           />
-        </div>
-      ) : d.tab === "shell" ? (
-        <MachineView onError={onError} />
-      ) : (
-        <ChatView
-          key={d.thread ?? "new"}
-          ov={ov}
-          chat={chat}
-          threadId={d.thread}
-          onThread={(id) => dock.set({ thread: id })}
-          onError={onError}
-          narrow
-        />
-      )}
+        )}
+      </div>
     </aside>
   );
 }
@@ -1021,10 +1026,10 @@ function InThisConversation({ messages }: { messages: ChatMessage[] }) {
     <section className="mb-2 border-b border-[var(--line)] px-2 pt-3 pb-3" aria-label="In this conversation">
       <p className="label px-2 pb-1.5">In this conversation</p>
       <ul className="space-y-0.5">
-        {list.map((s) => {
+        {list.map((s, i) => {
           const ph = phaseOf(s);
           return (
-            <li key={s.id}>
+            <li key={s.id} className="list-item-in" style={{ "--i": i } as CSSProperties}>
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left hover:bg-[rgb(var(--ink)/0.05)]"

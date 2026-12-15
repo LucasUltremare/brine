@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./brand/styles.css";
+@import "./motion.css";
 @import "@fontsource-variable/sora";
 @import "@fontsource-variable/jetbrains-mono";
 @import "@xterm/xterm/css/xterm.css";
@@ -268,11 +269,18 @@ body {
     box-shadow: var(--edge);
     cursor: pointer;
     transition:
-      background 0.15s,
-      border-color 0.15s;
+      background var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      filter var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
   }
   .btn:hover {
     background: var(--g-700);
+    border-color: rgb(var(--ink) / 0.18);
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.975);
   }
   .btn:disabled {
     opacity: 0.45;
@@ -286,6 +294,8 @@ body {
     box-shadow: none;
   }
   .btn.primary:hover {
+    background: var(--primary);
+    border-color: var(--primary);
     filter: brightness(1.06);
   }
   .btn.ghost {
@@ -296,17 +306,28 @@ body {
   }
   .btn.ghost:hover {
     background: var(--raised);
+    border-color: transparent;
+    color: var(--t1);
   }
   .btn.danger {
     color: var(--danger);
     border-color: rgb(248 113 113 / 0.35);
     background: rgb(248 113 113 / 0.07);
   }
+  .btn.danger:hover {
+    background: rgb(248 113 113 / 0.14);
+    border-color: rgb(248 113 113 / 0.5);
+  }
   .btn.danger-solid {
     color: #1a0a0a;
     background: var(--danger);
     border-color: var(--danger);
     font-weight: 600;
+  }
+  .btn.danger-solid:hover {
+    background: var(--danger);
+    border-color: var(--danger);
+    filter: brightness(1.06);
   }
   .btn.sm {
     height: 26px;
@@ -344,6 +365,10 @@ body {
     color: var(--t3);
     white-space: nowrap;
     cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
   }
   .tab:hover {
     color: var(--t1);
@@ -360,6 +385,9 @@ body {
     color: var(--t4);
     margin-left: 2px;
     border-radius: 4px;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
   }
   .tab .x:hover {
     color: var(--t1);
@@ -376,13 +404,17 @@ body {
     color: var(--t3);
     cursor: pointer;
     transition:
-      background 0.15s,
-      color 0.15s;
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
   }
   .icon-btn:hover,
   .icon-btn[aria-expanded="true"] {
     background: var(--raised);
     color: var(--t1);
+  }
+  .icon-btn:active:not(:disabled) {
+    transform: scale(0.92);
   }
   .icon-btn:disabled {
     opacity: 0.4;
@@ -407,6 +439,17 @@ body {
     color: var(--t3);
     white-space: nowrap;
     cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
+  }
+  .seg > *:hover:not([aria-pressed="true"]) {
+    color: var(--t1);
+  }
+  .seg > *:active:not(:disabled) {
+    transform: scale(0.97);
   }
   .seg > [aria-pressed="true"] {
     background: rgb(var(--ink) / 0.1);
@@ -424,6 +467,7 @@ body {
 
   /* status chips */
   .chip {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -435,6 +479,10 @@ body {
     white-space: nowrap;
     border: 1px solid transparent;
     flex: none;
+    transition:
+      background var(--dur-base) var(--ease-out),
+      border-color var(--dur-base) var(--ease-out),
+      color var(--dur-base) var(--ease-out);
   }
   .chip .dot {
     width: 6px;
@@ -446,9 +494,19 @@ body {
     color: var(--green);
     background: rgb(74 212 160 / 0.1);
     border-color: rgb(74 212 160 / 0.25);
+    overflow: hidden;
+  }
+  .chip.working::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 55%;
+    background: linear-gradient(90deg, transparent, rgb(74 212 160 / 0.16), transparent);
+    animation: working-sweep 2.6s var(--ease-in-out) infinite;
+    pointer-events: none;
   }
   .chip.working .dot {
-    animation: glow 2.4s ease-in-out infinite;
+    animation: glow var(--dur-ambient) var(--ease-in-out) infinite;
   }
   .chip.waiting {
     color: #17100a;
@@ -473,7 +531,7 @@ body {
     border-color: rgb(var(--ink) / 0.14);
   }
   .chip.starting .dot {
-    animation: blink 1.2s steps(2) infinite;
+    animation: starting-pulse 1.2s var(--ease-in-out) infinite;
   }
   .chip.paused {
     color: var(--t3);
@@ -519,6 +577,18 @@ body {
     color: var(--t2);
     white-space: nowrap;
     cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
+  }
+  .pill:hover {
+    background: rgb(var(--ink) / 0.06);
+    color: var(--t1);
+  }
+  .pill:active {
+    transform: scale(0.97);
   }
   .pill[aria-pressed="true"] {
     background: rgb(var(--ink) / 0.1);
@@ -535,7 +605,7 @@ body {
     height: 6px;
     border-radius: 50%;
     background: var(--green);
-    animation: glow 2.4s ease-in-out infinite;
+    animation: glow var(--dur-ambient) var(--ease-in-out) infinite;
     flex: none;
   }
 
@@ -570,6 +640,7 @@ body {
     inset: 0 auto 0 0;
     border-radius: 2px;
     background: var(--w-400);
+    transition: width var(--dur-slow) var(--ease-out);
   }
   .meter.hot .bar i {
     background: var(--w-50);
@@ -654,9 +725,17 @@ body {
     white-space: nowrap;
     text-align: left;
     cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
   }
   .nav:hover {
     background: rgb(var(--ink) / 0.04);
+    color: var(--t1);
+  }
+  .nav:active {
+    transform: scale(0.985);
   }
   .nav[aria-current="page"] {
     background: rgb(var(--ink) / 0.08);
@@ -722,11 +801,18 @@ body {
     border-radius: var(--r-sm);
     color: var(--t3);
     cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
   }
   .rail-btn:hover,
   .rail-btn[aria-current="page"] {
     background: rgb(var(--ink) / 0.08);
     color: var(--t1);
+  }
+  .rail-btn:active {
+    transform: scale(0.94);
   }
   .rail-btn .badge {
     position: absolute;
@@ -822,7 +908,7 @@ body {
     background: var(--g-600);
     flex: none;
     cursor: pointer;
-    transition: background 0.15s;
+    transition: background var(--dur-fast) var(--ease-in-out);
   }
   .switch::after {
     content: "";
@@ -833,7 +919,13 @@ body {
     height: 16px;
     border-radius: 50%;
     background: var(--g-300);
-    transition: left 0.15s;
+    transition:
+      left var(--dur-fast) var(--ease-spring),
+      background var(--dur-fast) var(--ease-in-out),
+      transform var(--dur-fast) var(--ease-out);
+  }
+  .switch:active:not(:disabled)::after {
+    transform: scale(0.92);
   }
   .switch[aria-checked="true"] {
     background: var(--primary);
@@ -916,7 +1008,10 @@ body {
     gap: 10px;
     padding: 14px 14px 8px 16px;
     overflow: hidden;
-    transition: border-color 0.15s;
+    transition:
+      border-color var(--dur-base) var(--ease-out),
+      background-color var(--dur-base) var(--ease-out),
+      box-shadow var(--dur-base) var(--ease-out);
   }
   .sess::before {
     content: "";
@@ -953,6 +1048,7 @@ body {
     margin-top: 3px;
   }
   .sess .act {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 7px;
@@ -964,6 +1060,16 @@ body {
     color: var(--t3);
     white-space: nowrap;
     overflow: hidden;
+  }
+  .sess .act.working::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 1.5px;
+    width: 45%;
+    background: linear-gradient(90deg, transparent, rgb(74 212 160 / 0.55), transparent);
+    animation: working-sweep var(--dur-ambient) var(--ease-in-out) infinite;
+    pointer-events: none;
   }
   .sess .act b {
     font-weight: 500;
@@ -1005,10 +1111,17 @@ body {
     font-weight: 500;
     color: var(--t2);
     cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
   }
   .sess .open:hover {
     background: var(--raised);
     color: var(--t1);
+  }
+  .sess .open:active:not(:disabled) {
+    transform: scale(0.97);
   }
   .sess .open:disabled {
     opacity: 0.45;
@@ -1035,11 +1148,17 @@ body {
     color: var(--t1);
     text-align: left;
     cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
   }
   .menu-item:hover,
   .menu-item:focus-visible {
     background: rgb(var(--ink) / 0.08);
     outline: none;
+  }
+  .menu-item:active {
+    transform: scale(0.985);
   }
   .menu-item svg {
     color: var(--t3);
@@ -1053,6 +1172,7 @@ body {
     inset: 0;
     background: rgb(0 0 0 / 0.62);
     backdrop-filter: blur(3px);
+    animation: scrim-in var(--dur-fast) var(--ease-out) both;
   }
 
   /* settings */
@@ -1161,11 +1281,15 @@ body {
   .card.mode {
     cursor: pointer;
     transition:
-      border-color 0.15s,
-      background 0.15s;
+      border-color var(--dur-fast) var(--ease-out),
+      background var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
   }
   .card.mode:hover {
     border-color: var(--line-2);
+  }
+  .card.mode:active:not(:disabled) {
+    transform: scale(0.985);
   }
   .card.mode.on {
     border-color: rgb(var(--ink) / 0.4);
@@ -1192,7 +1316,7 @@ body {
       var(--edge),
       0 18px 48px -12px rgb(0 0 0 / 0.6),
       0 0 0 4px rgb(255 148 74 / 0.08);
-    animation: pop-in 0.18s ease-out;
+    animation: pop-in var(--dur-base) var(--ease-out);
   }
   .approvals .head {
     display: flex;
@@ -1237,6 +1361,7 @@ body {
     background: linear-gradient(180deg, rgb(255 148 74 / 0.1), var(--surface) 60%);
     box-shadow: 0 0 0 3px rgb(255 148 74 / 0.09);
     overflow: hidden;
+    animation: pop-in var(--dur-base) var(--ease-out) both;
   }
   .approve .hd {
     display: flex;
@@ -1323,101 +1448,6 @@ body {
   background: var(--primary);
 }
 
-/* A new session crystallizes: the cube's faces settle in one by one. */
-@keyframes crystal-face {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.92);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.crystallize [data-face] {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: crystal-face 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-.crystallize [data-face="left"] {
-  animation-delay: 140ms;
-}
-.crystallize [data-face="right"] {
-  animation-delay: 280ms;
-}
-.forming [data-face] {
-  animation: crystal-face 900ms ease-in-out infinite alternate;
-}
-.forming [data-face="left"] {
-  animation-delay: 300ms;
-}
-.forming [data-face="right"] {
-  animation-delay: 600ms;
-}
-
-@keyframes card-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.card-in {
-  animation: card-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-@keyframes glow {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgb(74 212 160 / 0.5);
-  }
-  50% {
-    box-shadow: 0 0 0 5px rgb(74 212 160 / 0);
-  }
-}
-@keyframes blink {
-  50% {
-    opacity: 0.35;
-  }
-}
-@keyframes sheet-up {
-  from {
-    transform: translateY(100%);
-  }
-  to {
-    transform: none;
-  }
-}
-.sheet-up {
-  animation: sheet-up 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-@keyframes drawer-in {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: none;
-  }
-}
-.drawer-in {
-  animation: drawer-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.pop-in {
-  animation: pop-in 140ms ease-out both;
-}
-
 /* Running agents listed under their folder in the sidebar. */
 .live-rows {
   margin: 1px 0 4px 14px;
@@ -1435,9 +1465,16 @@ body {
   font-size: 12.5px;
   color: var(--t2);
   text-align: left;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
 }
 .lrow:hover {
   background: rgb(var(--ink) / 0.05);
+}
+.lrow:active {
+  transform: scale(0.985);
 }
 .lrow[aria-current="page"] {
   background: rgb(var(--ink) / 0.08);
@@ -1464,7 +1501,7 @@ body {
   color: var(--green);
 }
 .lrow.working .lstate i {
-  animation: glow 2.4s ease-in-out infinite;
+  animation: glow var(--dur-ambient) var(--ease-in-out) infinite;
 }
 .lrow.waiting {
   color: var(--t1);
@@ -1480,7 +1517,7 @@ body {
   color: #8fcdea;
 }
 .lrow.starting .lstate i {
-  animation: blink 1.2s steps(2) infinite;
+  animation: starting-pulse 1.2s var(--ease-in-out) infinite;
 }
 
 /* Ask Brine on the right of any screen. Wide screens make room for it; phones show it full screen. */
@@ -1491,9 +1528,12 @@ body {
   display: flex;
   flex-direction: column;
   background: radial-gradient(120% 50% at 50% -10%, rgb(74 212 160 / 0.07), transparent 60%), var(--panel);
-  animation: dock-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: dock-in var(--dur-slow) var(--ease-out) both;
 }
 @media (min-width: 1024px) {
+  .tank {
+    transition: padding-right var(--dur-slow) var(--ease-out);
+  }
   .brine-dock {
     inset: 10px 10px 10px auto;
     width: var(--dock-w);
@@ -1520,16 +1560,6 @@ body {
 @media (min-width: 1024px) and (max-width: 1279px) {
   :root {
     --dock-w: 380px;
-  }
-}
-@keyframes dock-in {
-  from {
-    opacity: 0;
-    transform: translateX(24px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
   }
 }
 .brine-dock .seg > * {
@@ -1613,12 +1643,7 @@ body {
   border-radius: 999px;
   border: 2px solid var(--line);
   border-top-color: var(--green);
-  animation: upd-spin 0.8s linear infinite;
-}
-@keyframes upd-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: spin var(--dur-spin) linear infinite;
 }
 
 /* ── Brine's chat ─────────────────────────────────────────────── */
@@ -1635,10 +1660,10 @@ body {
   position: absolute;
   inset: -4px;
   border-radius: 999px;
-  animation: glow 1.6s ease-in-out infinite;
+  animation: glow 1.6s var(--ease-in-out) infinite;
 }
 .brine-hero {
-  animation: card-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: card-in var(--dur-slow) var(--ease-out) both;
 }
 .brine-orb {
   position: relative;
@@ -1655,32 +1680,12 @@ body {
   box-shadow:
     inset 0 1px 0 rgb(var(--ink) / 0.12),
     0 30px 60px -20px rgb(74 212 160 / 0.25);
+  animation: orb-breathe 4.5s var(--ease-in-out) infinite;
 }
 .brine-orb.small {
   width: 64px;
   height: 64px;
   border-radius: 20px;
-}
-.brine-orb {
-  animation: orb-breathe 4.5s ease-in-out infinite;
-}
-@keyframes orb-breathe {
-  0%,
-  100% {
-    box-shadow:
-      inset 0 1px 0 rgb(var(--ink) / 0.12),
-      0 30px 60px -20px rgb(74 212 160 / 0.18);
-  }
-  50% {
-    box-shadow:
-      inset 0 1px 0 rgb(var(--ink) / 0.12),
-      0 30px 70px -16px rgb(74 212 160 / 0.38);
-  }
-}
-@keyframes orb-spin {
-  to {
-    transform: rotate(1turn);
-  }
 }
 .suggest {
   display: flex;
@@ -1696,10 +1701,10 @@ body {
   border: 1px solid var(--line);
   box-shadow: var(--edge);
   transition:
-    background 0.15s,
-    border-color 0.15s,
-    transform 0.15s;
-  animation: card-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+  animation: card-in var(--dur-slow) var(--ease-out) both;
 }
 .suggest svg {
   flex: none;
@@ -1710,6 +1715,9 @@ body {
   background: rgb(var(--ink) / 0.06);
   border-color: var(--line-2);
   transform: translateY(-1px);
+}
+.suggest:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
 }
 .suggest:disabled {
   opacity: 0.45;
@@ -1727,12 +1735,14 @@ body {
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  animation: pop-in 160ms ease-out both;
+  transform-origin: bottom right;
+  animation: msg-in-user var(--dur-base) var(--ease-out) both;
 }
 .chat-brine {
   display: flex;
   gap: 12px;
   align-items: flex-start;
+  animation: msg-in-brine var(--dur-base) var(--ease-out) both;
 }
 .brine-avatar {
   position: relative;
@@ -1829,10 +1839,17 @@ body {
   padding: 0 8px;
   border-radius: 6px;
   color: var(--t3);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
 }
 .md-pre-head button:hover {
   background: rgb(var(--ink) / 0.06);
   color: var(--t1);
+}
+.md-pre-head button:active {
+  transform: scale(0.95);
 }
 .md-pre pre,
 .tool-body pre {
@@ -1858,6 +1875,7 @@ body {
   display: inline-flex;
   gap: 4px;
   padding: 6px 0;
+  animation: view-in var(--dur-fast) var(--ease-out) both;
 }
 .typing i {
   width: 6px;
@@ -1865,7 +1883,7 @@ body {
   border-radius: 99px;
   background: var(--green);
   opacity: 0.35;
-  animation: typing 1.2s ease-in-out infinite;
+  animation: typing 1.2s var(--ease-in-out) infinite;
 }
 .typing i:nth-child(2) {
   animation-delay: 0.15s;
@@ -1873,24 +1891,12 @@ body {
 .typing i:nth-child(3) {
   animation-delay: 0.3s;
 }
-@keyframes typing {
-  0%,
-  60%,
-  100% {
-    opacity: 0.25;
-    transform: none;
-  }
-  30% {
-    opacity: 1;
-    transform: translateY(-3px);
-  }
-}
 .tool-card {
   border-radius: var(--r-md);
   background: rgb(var(--ink) / 0.025);
   border: 1px solid var(--line);
   overflow: hidden;
-  animation: pop-in 160ms ease-out both;
+  animation: pop-in var(--dur-fast) var(--ease-out) both;
 }
 .tool-head {
   display: flex;
@@ -1902,6 +1908,7 @@ body {
   font-size: 12px;
   color: var(--t2);
   text-align: left;
+  transition: background var(--dur-fast) var(--ease-out);
 }
 .tool-head:hover {
   background: rgb(var(--ink) / 0.03);
@@ -1931,7 +1938,7 @@ body {
   border-radius: 99px;
   border: 1.5px solid currentColor;
   border-right-color: transparent;
-  animation: orb-spin 0.8s linear infinite;
+  animation: spin var(--dur-spin) linear infinite;
 }
 .tool-subject {
   font: 11px/1 var(--mono);
@@ -1941,6 +1948,7 @@ body {
 .tool-body {
   border-top: 1px solid var(--line);
   padding: 8px 10px 10px;
+  animation: reveal-down var(--dur-fast) var(--ease-out) both;
 }
 .tool-body pre {
   padding: 6px 0 0;
@@ -1961,6 +1969,7 @@ body {
   color: var(--t2);
   background: rgb(248 113 113 / 0.06);
   border: 1px solid rgb(248 113 113 / 0.25);
+  animation: pop-in var(--dur-fast) var(--ease-out) both;
 }
 .chat-error > svg {
   margin-top: 3px;
@@ -1975,8 +1984,8 @@ body {
     inset 0 1px 0 rgb(var(--ink) / 0.08),
     0 24px 50px -24px rgb(0 0 0 / 0.9);
   transition:
-    border-color 0.2s,
-    box-shadow 0.2s;
+    border-color var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
 }
 .composer:focus-within {
   border-color: rgb(var(--ink) / 0.22);
@@ -2042,11 +2051,15 @@ body {
   background: var(--primary);
   color: var(--on-primary);
   transition:
-    opacity 0.15s,
-    transform 0.15s;
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
 }
 .composer .send:hover:not(:disabled) {
   transform: scale(1.05);
+}
+.composer .send:active:not(:disabled) {
+  transform: scale(0.93);
 }
 .composer .send:disabled {
   opacity: 0.25;
@@ -2057,7 +2070,7 @@ body {
   box-shadow: 0 0 0 1px rgb(74 212 160 / 0.4);
 }
 .thread-live {
-  animation: glow 1.6s ease-in-out infinite;
+  animation: glow 1.6s var(--ease-in-out) infinite;
 }
 
 .pb-safe {
@@ -2065,15 +2078,6 @@ body {
 }
 .pt-safe {
   padding-top: env(safe-area-inset-top);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-  }
 }
 
 /* The big pill call to action on onboarding cards. */
@@ -2092,6 +2096,17 @@ body {
   font-weight: 600;
   box-shadow: 0 14px 30px -14px rgb(var(--ink) / 0.25);
   cursor: pointer;
+  transition:
+    filter var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+.cta:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+.cta:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
 }
 .cta:disabled {
   opacity: 0.5;

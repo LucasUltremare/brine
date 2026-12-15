@@ -108,13 +108,13 @@ export function PairPage({ note, onSignedIn }: { note?: string; onSignedIn: () =
 
   return (
     <div className="tank flex min-h-full flex-col items-center justify-center px-4 py-10">
-      <div className="mb-6 flex items-center gap-2.5">
+      <div className="brand mb-6 flex items-center gap-2.5">
         <BrineCube size={28} />
         <span className="wm">
           saltbe <span>brine</span>
         </span>
       </div>
-      <section className="glass w-full max-w-[440px] p-6 sm:p-7">
+      <section className="glass view-in w-full max-w-[440px] p-6 sm:p-7">
         <h1 className="text-[24px] font-normal tracking-tight text-[var(--t1)]">Pair this device</h1>
         <p className="sub mt-2 text-[13.5px] leading-relaxed">
           Type the 8-character code from <b className="font-medium text-[var(--t1)]">Settings → Devices</b>, or run{" "}

@@ -466,15 +466,17 @@ export function WelcomePage({ onError }: { onError: (m: string) => void }) {
             <i
               key={s}
               className={cn(
-                "h-0.5 flex-1 rounded-full",
+                "h-0.5 flex-1 rounded-full transition-colors duration-200",
                 i <= step ? "bg-[var(--primary)]" : "bg-[rgb(var(--ink)/0.14)]",
               )}
             />
           ))}
         </div>
-        <Hero step={step} />
-        {body}
-        {cta}
+        <div key={step} className="view-in">
+          <Hero step={step} />
+          {body}
+          {cta}
+        </div>
         <div className="mt-3.5 flex items-center text-[12.5px]">
           {step > 0 ? (
             <button type="button" className="t3 flex items-center gap-1" onClick={() => setStep(step - 1)}>

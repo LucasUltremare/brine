@@ -1,5 +1,5 @@
 import { cn } from "../brand";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { api, type Autonomy } from "../lib/api";
 import { useAgentInfo } from "../lib/agent";
 import { useFeed } from "../lib/feed";
@@ -114,8 +114,8 @@ function LiveRows({ list, current, go }: { list: Session[]; current: string | nu
     .sort((a, b) => (ORDER[a.chip.kind] ?? 9) - (ORDER[b.chip.kind] ?? 9) || a.s.name.localeCompare(b.s.name));
   return (
     <ul className="live-rows">
-      {rows.map(({ s, chip }) => (
-        <li key={s.id}>
+      {rows.map(({ s, chip }, i) => (
+        <li key={s.id} className="list-item-in" style={{ "--i": i } as CSSProperties}>
           <button
             type="button"
             className={cn("lrow", chip.kind)}
