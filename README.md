@@ -57,7 +57,9 @@ irm https://raw.githubusercontent.com/saltbe-dev/brine/main/scripts/get.ps1 | ie
 ```
 
 It installs WSL with Ubuntu when missing (administrator rights, maybe a restart, then run it
-again) and sets up rootless Podman inside it. Keep projects inside WSL (for example
+again), adds rootless Podman inside it when needed, and installs the published release, like
+the command above: nothing is compiled. If Podman there only forwards to Podman Desktop on
+Windows, it offers to fix that (Podman Desktop keeps its containers). Keep projects inside WSL (for example
 `~/code`), not on `/mnt/c`, which is slow from Linux.
 
 **From source** (needs git, Go, Node 24 and pnpm; `--install-deps` gets them on

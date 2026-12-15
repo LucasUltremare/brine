@@ -5,6 +5,10 @@ version is listed as unreleased.
 
 ## Unreleased
 
+- The Windows installer (`get.ps1`) installs the published release instead of building Brine
+  from source: no Go, Node or pnpm, and minutes faster. It installs only what is missing (git,
+  curl, rootless Podman), waits for Ubuntu's automatic updates instead of failing, and fixes
+  a Podman that forwards to Podman Desktop. `BRINE_FROM_SOURCE=1` keeps the old way.
 - `brine doctor` says when Podman only forwards to Podman Desktop's machine on Windows (or
   another remote service): its containers cannot see the computer's folders, so the GitHub
   sign-in and sessions failed without a clear reason. It shows the fix.
