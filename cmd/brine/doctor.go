@@ -134,6 +134,7 @@ func doctorCmd(args []string) error {
 			}
 		}
 	}
+	doctorHardware(ctx)
 	if problems > 0 {
 		return fmt.Errorf("%d problem(s) to fix", problems)
 	}

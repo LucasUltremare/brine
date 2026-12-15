@@ -20,6 +20,7 @@ import (
 	"github.com/LucasUltremare/brine/internal/chat"
 	"github.com/LucasUltremare/brine/internal/env"
 	"github.com/LucasUltremare/brine/internal/events"
+	"github.com/LucasUltremare/brine/internal/hwinfo"
 	"github.com/LucasUltremare/brine/internal/memory"
 	"github.com/LucasUltremare/brine/internal/netx"
 	"github.com/LucasUltremare/brine/internal/notify"
@@ -72,6 +73,8 @@ type Server struct {
 	Memory *memory.Switch
 	// Watch follows each project's remote (nil: not available).
 	Watch *watch.Watcher
+	// Hardware describes this computer for local AI (nil: not available).
+	Hardware *hwinfo.Detector
 
 	viewers viewers
 }
@@ -170,6 +173,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mcp/token", s.mcpToken)
 	s.memoryRoutes(mux)
 	s.watchRoutes(mux)
+	s.hardwareRoutes(mux)
 	mux.HandleFunc("POST /api/v1/mcp/token", s.mcpToken)
 	mux.HandleFunc("GET /api/v1/push/key", s.pushKey)
 	mux.HandleFunc("POST /api/v1/push/subscribe", s.pushSubscribe)
