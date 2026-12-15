@@ -1106,5 +1106,15 @@
   "Processor only": "Só o processador",
   "Brine runs inside a container, so this may not be the whole computer.": "O Brine roda dentro de um container, então isto pode não ser o computador inteiro.",
   "Hardware notes": "Observações sobre o hardware",
-  "Detect again": "Detectar de novo"
+  "Detect again": "Detectar de novo",
+  "Settings → Local AI": "Configurações → IA local",
+  "Experimental: a local model answers much worse than Claude, GPT or Gemini, and can get Brine's tools wrong. Check what it does.": "Experimental: um modelo local responde bem pior que Claude, GPT ou Gemini, e pode usar errado as ferramentas do Brine. Confira o que ele faz.",
+  "Experimental: Claude Code runs with a model on this computer instead of Claude. It is much weaker: expect mistakes, and check its work.": "Experimental: o Claude Code roda com um modelo deste computador em vez do Claude. Ele é bem mais fraco: espere erros e confira o trabalho.",
+  "Every local session gets {0} of context.": "Toda sessão local recebe {0} de contexto.",
+  "Local sessions need Brine’s endpoint for containers, which is off ({0}).": "Sessões locais precisam do endpoint do Brine para containers, que está desligado ({0}).",
+  "Ollama is not reachable ({0}). Check it in {1}.": "O Ollama não responde ({0}). Confira em {1}.",
+  "No installed model can call tools, which coding agents need. Install one in {0}.": "Nenhum modelo instalado sabe chamar ferramentas, o que agentes de código precisam. Instale um em {0}.",
+  "Local model": "Modelo local",
+  "Not listed because they cannot call tools: {0}.": "Fora da lista porque não sabem chamar ferramentas: {0}.",
+  "Local (beta)": "Local (beta)"
 }

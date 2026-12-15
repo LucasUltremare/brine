@@ -27,8 +27,9 @@ import (
 )
 
 // CLIs are the programs a session can run. "shell" is a plain login shell,
-// useful for tests and for sessions without an AI CLI.
-var CLIs = map[string]bool{"claude": true, "codex": true, "gemini": true, "antigravity": true, "shell": true}
+// useful for tests and for sessions without an AI CLI. "local" is Claude
+// Code with a local model (local AI, beta; see local.go).
+var CLIs = map[string]bool{"claude": true, "codex": true, "gemini": true, "antigravity": true, "shell": true, CLILocal: true}
 
 // Errors surfaced to API clients.
 var (
@@ -83,6 +84,7 @@ type Manager struct {
 	taken  map[string]bool
 
 	agent AgentConfig
+	local LocalConfig
 }
 
 // Credentials supplies account sign-ins to sessions (internal/accounts).
@@ -230,8 +232,10 @@ func (m *Manager) Projects(ctx context.Context) ([]store.Project, error) { retur
 
 // CreateRequest asks for a new session.
 type CreateRequest struct {
-	Project   string `json:"project"`
-	CLI       string `json:"cli"`
+	Project string `json:"project"`
+	CLI     string `json:"cli"`
+	// Model is the installed local model a "local" session runs.
+	Model     string `json:"model,omitempty"`
 	Name      string `json:"name,omitempty"`
 	Ref       string `json:"ref,omitempty"`
 	CreatedBy string `json:"created_by,omitempty"`
@@ -320,7 +324,7 @@ func (m *Manager) reserve(ctx context.Context, req CreateRequest) (store.Session
 		createdBy = "user"
 	}
 	x = store.Session{
-		ID: id, ProjectID: p.ID, Name: name, CLI: req.CLI, AuthMode: "none", Status: store.StatusCreating,
+		ID: id, ProjectID: p.ID, Name: name, CLI: req.CLI, Model: req.Model, AuthMode: "none", Status: store.StatusCreating,
 		ContainerName: env.ContainerName(id),
 		ClonePath:     filepath.Join(paths.SessionDir(m.cfg.DataDir, id), "workspace"),
 		Branch:        "brine/" + name, CreatedBy: createdBy, CreatedAt: now, UpdatedAt: now,
@@ -338,6 +342,10 @@ func (m *Manager) reserve(ctx context.Context, req CreateRequest) (store.Session
 func (m *Manager) Create(ctx context.Context, req CreateRequest) (store.Session, Timings, error) {
 	var tm Timings
 	start := time.Now()
+	// Outside the create lock: it asks the model server.
+	if err := m.prepareLocal(ctx, &req); err != nil {
+		return store.Session{}, tm, err
+	}
 	x, p, err := m.reserve(ctx, req)
 	if err != nil {
 		return x, tm, err
@@ -448,6 +456,13 @@ func (m *Manager) spec(x store.Session) env.Spec {
 		sp.HostLoopback = m.agent.HostLoopback
 		sp.Env["BRINE_MCP_URL"] = m.agent.MCPURL
 	}
+	if x.CLI == CLILocal && m.LocalEnabled() {
+		// Only to reach Brine's /llm/ proxy; the token comes on stdin.
+		sp.HostGateway = true
+		sp.HostLoopback = m.local.HostLoopback
+		sp.Env["BRINE_LLM_URL"] = m.local.URL
+		sp.Env["BRINE_LLM_MODEL"] = x.Model
+	}
 	return sp
 }
 
@@ -467,6 +482,15 @@ func (m *Manager) launch(ctx context.Context, x store.Session) error {
 			l.Secrets = map[string]string{}
 		}
 		l.Secrets["BRINE_MCP_TOKEN"] = m.agent.Token(x.ID)
+	}
+	if x.CLI == CLILocal {
+		if !m.LocalEnabled() {
+			return ErrLocalOff
+		}
+		if l.Secrets == nil {
+			l.Secrets = map[string]string{}
+		}
+		l.Secrets["BRINE_LLM_TOKEN"] = m.local.Token(x.ID)
 	}
 	var stdin strings.Builder
 	for k, v := range l.Secrets {
@@ -504,7 +528,7 @@ func (m *Manager) launch(ctx context.Context, x store.Session) error {
 // Antigravity CLI asks for a colour scheme and its terms on first start; a
 // settings file does not skip those, and the terms are the user's to accept.
 func seedHome(home, cli string) error {
-	if cli != "claude" {
+	if cli != "claude" && cli != CLILocal { // local sessions run Claude Code
 		return nil
 	}
 	p := filepath.Join(home, ".claude.json")

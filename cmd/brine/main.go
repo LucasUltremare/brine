@@ -36,6 +36,7 @@ import (
 	"github.com/LucasUltremare/brine/internal/events"
 	"github.com/LucasUltremare/brine/internal/gitx"
 	"github.com/LucasUltremare/brine/internal/hwinfo"
+	"github.com/LucasUltremare/brine/internal/llmproxy"
 	"github.com/LucasUltremare/brine/internal/localai"
 	"github.com/LucasUltremare/brine/internal/memory"
 	"github.com/LucasUltremare/brine/internal/netx"
@@ -379,6 +380,10 @@ func up(args []string) error {
 		Memory:    taskMemory{sw: mem, m: m, log: log}}
 	go scheduler.Run(ctx, 2*time.Second)
 	orchestrator := &orch.Orchestrator{M: m, Gate: gate, Version: version, DataDir: data, Publisher: publisher, Log: log, Tasks: scheduler, Memory: mem}
+	// Local AI (beta): Ollama on this computer, called only when asked.
+	hw := hwinfo.New()
+	localAI := &localai.Service{St: st, Log: log, Publish: func(typ string, d any) { hub.Publish(typ, d) },
+		Machine: func(ctx context.Context) (localai.Machine, error) { return localAIMachine(hw.Get(ctx, false)), nil }}
 	var mcpSrv *http.Server
 	mcpURL := ""
 	if *mcpListen != "off" && *mcpListen != "" {
@@ -421,8 +426,24 @@ func up(args []string) error {
 			}
 		}
 		m.SetAgent(session.AgentConfig{MCPURL: cu, Token: tokens.Agent, HostLoopback: loopback})
-		// No write timeout: wait_for_session and approvals hold a call open.
-		mcpSrv = &http.Server{Handler: orchestrator.MCPHandler(tokens), ReadHeaderTimeout: 10 * time.Second}
+		// Local AI (beta): sessions with a local model reach it only through
+		// the /llm/ proxy on this same endpoint (internal/llmproxy).
+		m.SetLocal(session.LocalConfig{URL: strings.TrimSuffix(cu, "/mcp") + llmproxy.Prefix, Token: tokens.LLM,
+			HostLoopback: loopback, Prepare: localAI.PrepareSession, Normalize: localai.NormalizeName})
+		llm := &llmproxy.Proxy{Check: tokens.CheckLLM, Log: log,
+			Resolve: func(ctx context.Context, id string) (llmproxy.Target, error) {
+				model, err := m.LocalModel(ctx, id)
+				if err != nil {
+					return llmproxy.Target{}, err
+				}
+				return llmproxy.Target{BaseURL: localAI.URL(ctx), Model: localai.ContextModel(model)}, nil
+			}}
+		endpoints := http.NewServeMux()
+		endpoints.Handle(llmproxy.Prefix+"/", llm)
+		endpoints.Handle("/", orchestrator.MCPHandler(tokens))
+		// No write timeout: wait_for_session and approvals hold a call open,
+		// and local models answer slowly.
+		mcpSrv = &http.Server{Handler: endpoints, ReadHeaderTimeout: 10 * time.Second}
 		// Linux Docker Engine (also inside WSL): containers reach the host at
 		// the docker0 address, not at 127.0.0.1. Listen there too.
 		if runtime.GOOS == "linux" && info.Backend == "docker" && info.Flavor == "docker" && *mcpContainerURL == "" {
@@ -469,7 +490,6 @@ func up(args []string) error {
 			log.Warn("the Saltbe account stays off", "err", err)
 		}
 	}
-	hw := hwinfo.New()
 	apiSrv := &api.Server{M: m, Hub: hub, Info: info, Version: version, Image: *image, Listen: *listen, Log: log,
 		Auth: auth, VaultWhere: vlt.Where, DataDir: data, Accounts: accts,
 		Orch: orchestrator, Tokens: tokens, MCPURL: mcpURL, Push: push,
@@ -486,9 +506,7 @@ func up(args []string) error {
 		Hardware: hw,
 		Memory:   mem,
 		Watch:    repoWatch,
-		// Local AI (beta): Ollama on this computer, called only when asked.
-		LocalAI: &localai.Service{St: st, Log: log, Publish: func(typ string, d any) { hub.Publish(typ, d) },
-			Machine: func(ctx context.Context) (localai.Machine, error) { return localAIMachine(hw.Get(ctx, false)), nil }}}
+		LocalAI:  localAI}
 	updater := &update.Service{Version: version, Commit: commit, Src: update.SourceDir(), Exe: exe,
 		Runtime: info.Backend, LogFile: filepath.Join(data, "update.log"), Log: log,
 		Publish: func(typ string, d any) { hub.Publish(typ, d) },
@@ -775,13 +793,14 @@ func sessionCmd(args []string) error {
 	case "new":
 		fs := flag.NewFlagSet("session new", flag.ExitOnError)
 		proj := fs.String("project", "", "project name")
-		cli := fs.String("cli", "claude", "claude | codex | gemini | antigravity | shell")
+		cli := fs.String("cli", "claude", "claude | codex | gemini | antigravity | local (beta) | shell")
+		model := fs.String("model", "", "for --cli local: an installed local model that can call tools, such as qwen3:14b")
 		name := fs.String("name", "", "session name (default: <project>-N)")
 		ref := fs.String("ref", "", "git ref to start from (default: HEAD)")
 		wait := fs.Bool("wait", true, "wait until the CLI has drawn its first screen")
 		fs.Parse(args[1:])
 		var r createResp
-		if err := c.do("POST", "/api/v1/sessions", session.CreateRequest{Project: *proj, CLI: *cli, Name: *name, Ref: *ref, WaitReady: *wait}, &r); err != nil {
+		if err := c.do("POST", "/api/v1/sessions", session.CreateRequest{Project: *proj, CLI: *cli, Model: *model, Name: *name, Ref: *ref, WaitReady: *wait}, &r); err != nil {
 			return err
 		}
 		t := r.Timings

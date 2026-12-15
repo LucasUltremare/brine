@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CatalogModel, LocalCatalog, ModelPull } from "../lib/local-ai";
 
 vi.stubGlobal("window", { addEventListener: () => {} });
-const { HardwareCard, RecommendedCard } = await import("./local-ai");
+const { HardwareCard, LocalModelChoice, RecommendedCard } = await import("./local-ai");
 
 const GB = 1024 ** 3;
 const model = (
@@ -90,5 +90,36 @@ describe("RecommendedCard", () => {
     expect(html).toContain('aria-label="Install d:1"');
     // What does not fit cannot be installed from the list.
     expect(html).toMatch(/disabled=""[^>]*aria-label="Install a:1"/);
+  });
+});
+
+describe("LocalModelChoice", () => {
+  const m = (name: string, tools: boolean) => ({ name, size: 9 * GB, details: { parameter_size: "14B" }, tools });
+  const render = (data: Parameters<typeof LocalModelChoice>[0]["data"]) =>
+    renderToStaticMarkup(
+      <LocalModelChoice
+        data={data}
+        failed={null}
+        value="qwen3:14b"
+        onChange={() => {}}
+        onSettings={() => {}}
+        purpose="session"
+      />,
+    );
+  it("offers only models that can call tools, and says which are left out", () => {
+    const html = render({ enabled: true, context: 32768, models: [m("qwen3:14b", true), m("gemma3:4b", false)] });
+    expect(html).toContain("Beta");
+    expect(html).toContain("Experimental");
+    expect(html).toMatch(/<option[^>]*value="qwen3:14b"/);
+    expect(html).not.toMatch(/<option[^>]*value="gemma3:4b"/);
+    expect(html).toContain("cannot call tools");
+    expect(html).toContain("gemma3:4b");
+  });
+  it("says when no model can be used", () => {
+    expect(render({ enabled: true, context: 32768, models: [m("gemma3:4b", false)] })).toContain("No installed model");
+    expect(render({ enabled: false, context: 32768, models: [] })).toContain("--mcp-listen off");
+    expect(render({ enabled: true, context: 32768, models: [], error: "connection refused" })).toContain(
+      "connection refused",
+    );
   });
 });

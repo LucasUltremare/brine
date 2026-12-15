@@ -20,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -45,6 +46,8 @@ var clis = map[string][]string{
 	// Antigravity CLI (Google). It starts in /workspace like the others.
 	"antigravity": {"agy"},
 	"shell":       {"bash", "-l"},
+	// Claude Code with a local model through Brine's proxy (local.go).
+	"local": {"claude"},
 }
 
 // secretNames are the only variables accepted on stdin.
@@ -56,6 +59,7 @@ var secretNames = map[string]bool{
 	"GOOGLE_API_KEY":            true,
 	"GOOGLE_GENAI_USE_VERTEXAI": true,
 	"BRINE_MCP_TOKEN":           true, // the Brine agent's own token (agent.go)
+	"BRINE_LLM_TOKEN":           true, // a local session's proxy token (local.go)
 }
 
 func main() {
@@ -139,7 +143,7 @@ func readSecrets(r io.Reader) (map[string]string, error) {
 
 func startCmd(args []string) error {
 	fs := flag.NewFlagSet("start", flag.ContinueOnError)
-	cli := fs.String("cli", "", "claude | codex | gemini | antigravity | shell")
+	cli := fs.String("cli", "", "claude | codex | gemini | antigravity | local | shell")
 	cols := fs.Int("cols", 160, "initial width")
 	rows := fs.Int("rows", 48, "initial height")
 	full := fs.Bool("full", false, "let the CLI act without asking first")
@@ -177,21 +181,37 @@ func startCmd(args []string) error {
 	if _, ok := secrets["GEMINI_API_KEY"]; ok && *cli == "antigravity" {
 		_ = agyAPIKey()
 	}
+	// What the CLI is, for the settings below: a local session runs Claude Code.
+	kind := *cli
+	if *cli == "local" {
+		kind = "claude"
+		token := secrets["BRINE_LLM_TOKEN"]
+		delete(secrets, "BRINE_LLM_TOKEN")
+		model := os.Getenv("BRINE_LLM_MODEL")
+		if env, err = localEnv(env, os.Getenv("BRINE_LLM_URL"), model, token); err != nil {
+			return err
+		}
+		for _, k := range localVars { // nothing else may sign Claude Code in
+			delete(secrets, k)
+		}
+		env = append(env, "BRINE_NOTE="+localBanner(model, directOllama(net.DialTimeout)))
+	}
 	if *cli == "antigravity" {
 		// Its Google sign-in lives in the system keyring (mounted from the
 		// account's folder); brine-keyring starts one for it.
 		argv = append([]string{"brine-keyring"}, argv...)
 	}
 	if url := os.Getenv("BRINE_MCP_URL"); url != "" {
-		argv = withMCP(*cli, url, argv)
+		argv = withMCP(kind, url, argv)
 	} else {
-		argv = trustWorkspace(*cli, argv)
+		argv = trustWorkspace(kind, argv)
 	}
 	if *full {
-		argv = fullAccess(*cli, argv)
+		argv = fullAccess(kind, argv)
 	}
 	// When the CLI exits, drop to a login shell so the session stays usable.
-	script := `"$@"; code=$?; printf '\n[brine] %s exited (code %s). Shell below.\n' "$1" "$code"; exec bash -l`
+	// BRINE_NOTE (local sessions) is printed first.
+	script := `[ -n "$BRINE_NOTE" ] && printf '%s\n' "$BRINE_NOTE"; unset BRINE_NOTE; "$@"; code=$?; printf '\n[brine] %s exited (code %s). Shell below.\n' "$1" "$code"; exec bash -l`
 	cmdArgs := []string{"new-session", "-d", "-s", session, "-x", strconv.Itoa(*cols), "-y", strconv.Itoa(*rows), "-c", workdir,
 		"--", "sh", "-c", script, "sh"}
 	cmdArgs = append(cmdArgs, argv...)

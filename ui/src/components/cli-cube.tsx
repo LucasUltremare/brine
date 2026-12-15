@@ -6,6 +6,7 @@ export const CLI_COLOR: Record<CLI, string> = {
   codex: "#82c5e6",
   gemini: "#a78bfa",
   antigravity: "#f58fb8",
+  local: "#8fd6b4",
   shell: "#94aacd",
 };
 

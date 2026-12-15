@@ -189,6 +189,9 @@ var migrations = []string{
 	`ALTER TABLE tasks ADD COLUMN branches TEXT NOT NULL DEFAULT '';
 	ALTER TABLE tasks ADD COLUMN to_default INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE tasks ADD COLUMN release TEXT NOT NULL DEFAULT '';`,
+
+	// Local AI (beta): the model a "local" session runs.
+	`ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens (and migrates) the database at path.
@@ -256,10 +259,12 @@ const (
 
 // Session is one isolated agent environment.
 type Session struct {
-	ID            string     `json:"id"`
-	ProjectID     string     `json:"project_id"`
-	Name          string     `json:"name"`
-	CLI           string     `json:"cli"`
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	Name      string `json:"name"`
+	CLI       string `json:"cli"`
+	// Model is the local model a "local" session runs (local AI, beta).
+	Model         string     `json:"model,omitempty"`
 	AuthMode      string     `json:"auth_mode"`
 	Status        string     `json:"status"`
 	ContainerName string     `json:"container_name"`
@@ -318,14 +323,14 @@ func (s *Store) Project(ctx context.Context, idOrName string) (Project, error) {
 }
 
 const sessionCols = `id,project_id,name,cli,auth_mode,status,container_name,clone_path,branch,created_by,error,created_at,updated_at`
-const sessionSelect = sessionCols + `,IFNULL(folder_id,''),trashed_at`
+const sessionSelect = sessionCols + `,IFNULL(folder_id,''),trashed_at,model`
 
 func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	var x Session
 	var c, u int64
 	var trashed sql.NullInt64
 	err := sc.Scan(&x.ID, &x.ProjectID, &x.Name, &x.CLI, &x.AuthMode, &x.Status, &x.ContainerName, &x.ClonePath, &x.Branch, &x.CreatedBy, &x.Error, &c, &u,
-		&x.FolderID, &trashed)
+		&x.FolderID, &trashed, &x.Model)
 	x.CreatedAt, x.UpdatedAt = time.UnixMilli(c), time.UnixMilli(u)
 	if trashed.Valid {
 		t := time.UnixMilli(trashed.Int64)
@@ -336,9 +341,9 @@ func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 
 // AddSession inserts a session.
 func (s *Store) AddSession(ctx context.Context, x Session) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(`+sessionCols+`,folder_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,''))`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(`+sessionCols+`,folder_id,model) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,''),?)`,
 		x.ID, x.ProjectID, x.Name, x.CLI, x.AuthMode, x.Status, x.ContainerName, x.ClonePath, x.Branch, x.CreatedBy, x.Error,
-		x.CreatedAt.UnixMilli(), x.UpdatedAt.UnixMilli(), x.FolderID)
+		x.CreatedAt.UnixMilli(), x.UpdatedAt.UnixMilli(), x.FolderID, x.Model)
 	return err
 }
 

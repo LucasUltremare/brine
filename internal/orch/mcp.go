@@ -83,6 +83,31 @@ func (t *Tokens) Agent(sessionID string) string {
 	return "brine_agent_" + sessionID + "_" + t.mac("agent:"+sessionID)
 }
 
+// LLM returns a session's token for Brine's /llm/ proxy (local AI, beta).
+// It is derived from the session id with its own label, so it never works
+// as an MCP token, and an MCP token never works for the proxy.
+func (t *Tokens) LLM(sessionID string) string {
+	return "brine_llm_" + sessionID + "_" + t.mac("llm:"+sessionID)
+}
+
+// CheckLLM returns the session a proxy token belongs to. Whether that
+// session may still use it is the caller's question.
+func (t *Tokens) CheckLLM(tok string) (string, bool) {
+	rest, ok := strings.CutPrefix(tok, "brine_llm_")
+	if !ok {
+		return "", false
+	}
+	i := strings.LastIndexByte(rest, '_')
+	if i <= 0 {
+		return "", false
+	}
+	id := rest[:i]
+	if !eq(tok, t.LLM(id)) {
+		return "", false
+	}
+	return id, true
+}
+
 func eq(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
 // Check maps a bearer token to its caller.

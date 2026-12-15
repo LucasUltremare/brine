@@ -7,11 +7,12 @@ import { CLI_LABEL, type CLI, type Folder, type Project, type Session } from "..
 import { CLI_COLOR } from "./cli-cube";
 import { GitHubRepoPicker } from "./github-repos";
 import { Icon } from "./icons";
+import { LocalModelPicker } from "./local-ai";
 import { Field, Sheet } from "./sheet";
 
 type OnError = (msg: string) => void;
 
-const CLIS: CLI[] = ["claude", "codex", "gemini", "antigravity", "shell"];
+const CLIS: CLI[] = ["claude", "codex", "gemini", "antigravity", "local", "shell"];
 
 /** The project name Brine gives a cloned repository (as the server does). */
 export function repoSlug(full: string): string {
@@ -56,6 +57,7 @@ export function NewSessionSheet({
   }, [project, projects]);
   const [repo, setRepo] = useState<GitHubRepo | null>(initialRepo ?? null);
   const [cli, setCli] = useState<CLI>("claude");
+  const [model, setModel] = useState("");
   const [name, setName] = useState("");
   const [cloning, setCloning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +69,9 @@ export function NewSessionSheet({
     e.preventDefault();
     const start = (p: string) => {
       onClose(); // the card appears live as it starts
-      api.createSession(p, cli, name.trim() || undefined).catch((err: Error) => onError(err.message));
+      api
+        .createSession(p, cli, name.trim() || undefined, cli === "local" ? model : undefined)
+        .catch((err: Error) => onError(err.message));
     };
     if (!fromGitHub) return start(project);
     if (!repo) return;
@@ -115,6 +119,16 @@ export function NewSessionSheet({
               ))}
             </div>
           </fieldset>
+          {cli === "local" ? (
+            <LocalModelPicker
+              value={model}
+              onChange={setModel}
+              onSettings={() => {
+                onClose();
+                navigate("/settings/local-ai");
+              }}
+            />
+          ) : null}
           {account && !account.connected ? (
             <div className="note">
               <Icon name="info" size={15} />
@@ -201,7 +215,7 @@ export function NewSessionSheet({
         <button
           type="submit"
           className="btn primary lg wide"
-          disabled={cloning || (fromGitHub ? !repo || !github : !project)}
+          disabled={cloning || (fromGitHub ? !repo || !github : !project) || (cli === "local" && !model)}
         >
           {cloning
             ? `Cloning ${repo?.full_name ?? ""}…`

@@ -25,6 +25,8 @@ import {
   type ModelFit,
   type ModelKind,
   type ModelPull,
+  type SessionModels,
+  splitSessionModels,
 } from "../lib/local-ai";
 import { useReadOnly } from "../lib/me";
 import { formatBytes } from "../lib/sessions";
@@ -34,6 +36,115 @@ import { Icon } from "./icons";
 /** The "Beta" mark on everything about local AI. */
 export function BetaTag() {
   return <span className="tag beta">Beta</span>;
+}
+
+/**
+ * The model of a new local session (beta): installed models that can call
+ * tools; the others are listed apart, with why they cannot be used.
+ */
+export function LocalModelPicker({
+  value,
+  onChange,
+  onSettings,
+  purpose = "session",
+}: {
+  value: string;
+  onChange: (model: string) => void;
+  /** Opens Settings → Local AI. */
+  onSettings: () => void;
+  purpose?: "session" | "chat";
+}) {
+  const [data, setData] = useState<SessionModels | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    api.localSessionModels().then(setData, (e: Error) => setFailed(e.message));
+  }, []);
+  const usable = (data?.models ?? []).find((m) => m.tools)?.name;
+  useEffect(() => {
+    if (!value && usable) onChange(usable);
+  }, [value, usable, onChange]);
+  return (
+    <LocalModelChoice
+      data={data}
+      failed={failed}
+      value={value}
+      onChange={onChange}
+      onSettings={onSettings}
+      purpose={purpose}
+    />
+  );
+}
+
+/** What LocalModelPicker shows, once the models are known. */
+export function LocalModelChoice({
+  data,
+  failed,
+  value,
+  onChange,
+  onSettings,
+  purpose,
+}: {
+  data: SessionModels | null;
+  failed: string | null;
+  value: string;
+  onChange: (model: string) => void;
+  onSettings: () => void;
+  purpose: "session" | "chat";
+}) {
+  const { usable, other } = splitSessionModels(data?.models ?? []);
+  const settings = (
+    <button type="button" className="link" onClick={onSettings}>
+      Settings → Local AI
+    </button>
+  );
+  return (
+    <div className="space-y-2">
+      <div className="note" role="note">
+        <Icon name="warn" size={15} />
+        <span>
+          <BetaTag />{" "}
+          {purpose === "chat"
+            ? "Experimental: a local model answers much worse than Claude, GPT or Gemini, and can get Brine's tools wrong. Check what it does."
+            : "Experimental: Claude Code runs with a model on this computer instead of Claude. It is much weaker: expect mistakes, and check its work."}{" "}
+          {data ? `Every local session gets ${contextLabel(data.context)} of context.` : null}
+        </span>
+      </div>
+      {failed ? (
+        <p className="sub c-red">{failed}</p>
+      ) : !data ? (
+        <div className="field h-9 animate-pulse opacity-60" />
+      ) : !data.enabled ? (
+        <p className="sub">
+          Local sessions need Brine&rsquo;s endpoint for containers, which is off (<code>--mcp-listen off</code>).
+        </p>
+      ) : data.error ? (
+        <p className="sub">
+          Ollama is not reachable ({data.error}). Check it in {settings}.
+        </p>
+      ) : usable.length === 0 ? (
+        <p className="sub">No installed model can call tools, which coding agents need. Install one in {settings}.</p>
+      ) : (
+        <select
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="field mono"
+          aria-label="Local model"
+        >
+          {usable.map((m) => (
+            <option key={m.name} value={m.name}>
+              {[m.name, m.details.parameter_size, formatBytes(m.size)].filter(Boolean).join(" · ")}
+            </option>
+          ))}
+        </select>
+      )}
+      {other.length > 0 ? (
+        <p className="sub text-[11.5px]">
+          Not listed because they cannot call tools: <span className="mono">{other.map((m) => m.name).join(", ")}</span>
+          .
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 /** Settings → Local AI (beta): Ollama's state, installing and removing models. */

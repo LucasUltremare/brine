@@ -2,7 +2,8 @@
 import { t } from "./i18n";
 
 export type SessionStatus = "creating" | "running" | "paused" | "stopped" | "error" | "deleted" | "trashed";
-export type CLI = "claude" | "codex" | "gemini" | "antigravity" | "shell";
+/** "local" is Claude Code with a local model (local AI, beta). */
+export type CLI = "claude" | "codex" | "gemini" | "antigravity" | "local" | "shell";
 
 export interface Stats {
   CPUPercent: number;
@@ -16,6 +17,8 @@ export interface Session {
   project: string;
   name: string;
   cli: CLI;
+  /** The local model a "local" session runs. */
+  model?: string;
   status: SessionStatus;
   branch: string;
   created_by: "user" | "orchestrator" | "task";
@@ -190,6 +193,7 @@ export const CLI_LABEL: Record<CLI, string> = {
   codex: "Codex",
   gemini: "Gemini CLI",
   antigravity: "Antigravity",
+  local: "Local (beta)",
   shell: "Shell",
 };
 

@@ -105,6 +105,14 @@ pinned. Connect them in **Settings → Accounts**:
 
 Brine's own chat uses Claude Code, Codex or Gemini CLI.
 
+**Local AI (beta).** Settings → Local AI manages models in [Ollama](https://ollama.com)
+on this computer. A session with the **Local (beta)** agent runs Claude Code with one of
+those models instead of Claude (`brine session new --cli local --model qwen3:14b`). Only
+installed models that can call tools are offered, every local session gets a 32k-token
+context (Brine makes a copy of the model with that setting, `<model>-brine-32k`, which
+shares its weights), and Ollama 0.14 or later is needed. It is experimental: local models
+are much weaker than Claude.
+
 ## Develop
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
@@ -214,3 +222,14 @@ docs/              design notes and the UI mockups
   tools and Brine's own instructions. See [brine-chat.md](docs/brine-chat.md).
 - After a container starts, host-side git never runs inside a session clone, because the
   agent controls that clone's config.
+- Local AI (beta): a session never gets the model server's address. Its CLI talks to
+  Brine's `/llm/` proxy (on the MCP endpoint) with a token for that one session (an HMAC of
+  its id, sent on stdin), which works only while the session is running with a local
+  model. The proxy forwards only `POST /v1/messages` and `/v1/messages/count_tokens`,
+  replaces the model in every request with the session's own, passes no credentials or
+  cookies upstream, refuses browsers, and bounds request size and requests in flight.
+  Ollama's own API (pull, delete, create…) is never reachable through it. Ollama has no
+  authentication, so where a container can reach the host's loopback anyway (Docker Desktop
+  and Podman machines on macOS and Windows, rootless Podman with `allow_host_loopback`) it
+  could call Ollama directly; a local session checks for that when it starts and prints a
+  warning. Keep Ollama on `127.0.0.1` (its default) and do not set `OLLAMA_HOST=0.0.0.0`.

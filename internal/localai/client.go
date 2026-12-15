@@ -124,6 +124,11 @@ func (c *Client) getJSON(ctx context.Context, path string, v any) error {
 	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(v)
 }
 
+// decodeLimited reads a JSON answer of at most limit bytes.
+func decodeLimited(resp *http.Response, v any, limit int64) error {
+	return json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(v)
+}
+
 // Version is the server's version; an error means no Ollama answers there.
 func (c *Client) Version(ctx context.Context) (string, error) {
 	var v struct {

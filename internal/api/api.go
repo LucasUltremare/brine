@@ -302,7 +302,11 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		outcome = "failed: " + err.Error()
 	}
-	s.auditUser(ctx, who(r), "create_session", x.Name, req.Project+" · "+req.CLI, outcome)
+	detail := req.Project + " · " + req.CLI
+	if req.Model != "" {
+		detail += " · " + req.Model
+	}
+	s.auditUser(ctx, who(r), "create_session", x.Name, detail, outcome)
 	if err != nil {
 		writeErr(w, err)
 		return

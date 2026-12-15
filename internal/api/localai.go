@@ -23,6 +23,24 @@ func (s *Server) localAIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/local-ai/catalog", s.localCatalog)
 	// An estimate changes nothing, so view-only devices may ask too.
 	mux.HandleFunc("POST /api/v1/local-ai/fit", s.localFit)
+	// The models a local session can run (new-session dialog, chat).
+	mux.HandleFunc("GET /api/v1/local-ai/session-models", s.localSessionModels)
+}
+
+// localSessionModels lists the installed models with whether they can call
+// tools, and whether local sessions can start at all.
+func (s *Server) localSessionModels(w http.ResponseWriter, r *http.Request) {
+	if !s.localAIReady(w) {
+		return
+	}
+	out := map[string]any{"enabled": s.M.LocalEnabled(), "context": localai.SessionContext, "models": []localai.SessionModel{}}
+	ms, err := s.LocalAI.SessionModels(r.Context())
+	if err != nil {
+		out["error"] = err.Error()
+	} else {
+		out["models"] = ms
+	}
+	writeJSON(w, 200, out)
 }
 
 func modelTarget(r *http.Request) string { return r.PathValue("name") }

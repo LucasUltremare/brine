@@ -11,7 +11,7 @@ import type {
   NewMemory,
   Written,
 } from "./memory";
-import type { FitView, HardwareReport, LocalAIStatus, LocalCatalog, ModelPull } from "./local-ai";
+import type { FitView, HardwareReport, LocalAIStatus, LocalCatalog, ModelPull, SessionModels } from "./local-ai";
 import type { Diff, NewTask, Task } from "./tasks";
 
 export class ApiError extends Error {
@@ -407,8 +407,14 @@ export const api = {
     call<{ repos: GitHubRepo[] }>("GET", `/api/v1/github/repos${refresh ? "?refresh=1" : ""}`, undefined, 150_000),
   /** Clones owner/name (once) and makes it a project. A big repository takes minutes. */
   cloneRepo: (repo: string) => call<Project>("POST", "/api/v1/github/clone", { repo }, 11 * 60_000),
-  createSession: (project: string, cli: CLI, name?: string) =>
-    call<{ session: Session }>("POST", "/api/v1/sessions", { project, cli, name: name || undefined }),
+  /** model: the local model of a "local" session (local AI, beta). A local model is readied first, which can take a while. */
+  createSession: (project: string, cli: CLI, name?: string, model?: string) =>
+    call<{ session: Session }>(
+      "POST",
+      "/api/v1/sessions",
+      { project, cli, name: name || undefined, model: model || undefined },
+      model ? 3 * 60_000 : undefined,
+    ),
   /** Allow or deny the permission prompt a session waits on. */
   answer: (s: string, allow: boolean) => call<void>("POST", `/api/v1/sessions/${id(s)}/answer`, { allow }),
   changes: (s: string) => call<Changes>("GET", `/api/v1/sessions/${id(s)}/changes`),
@@ -518,6 +524,7 @@ export const api = {
   localPulls: () => call<ModelPull[]>("GET", "/api/v1/local-ai/pulls"),
   /** Stops a waiting or running download, or clears a finished one. */
   cancelLocalPull: (name: string) => call<ModelPull>("DELETE", `/api/v1/local-ai/pulls/${modelPath(name)}`),
+  localSessionModels: () => call<SessionModels>("GET", "/api/v1/local-ai/session-models"),
   localCatalog: () => call<LocalCatalog>("GET", "/api/v1/local-ai/catalog"),
   /** The hardware detection; refresh detects again (nvidia-smi and friends). */
   localHardware: (refresh = false) =>

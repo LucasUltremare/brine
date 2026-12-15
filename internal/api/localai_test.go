@@ -192,3 +192,22 @@ func TestLocalAICatalogAndFit(t *testing.T) {
 		t.Fatalf("other registry: %d", code)
 	}
 }
+
+func TestLocalSessionModels(t *testing.T) {
+	ts, _ := localAIServer(t, true)
+	call(t, ts, "PATCH", "/api/v1/local-ai/settings", `{"url":"`+fakeOllama(t).URL+`"}`)
+	code, body := call(t, ts, "GET", "/api/v1/local-ai/session-models", "")
+	models, _ := body["models"].([]any)
+	if code != 200 || len(models) != 1 || body["enabled"] != false || body["context"] != float64(localai.SessionContext) {
+		t.Fatalf("session models: %d %v", code, body)
+	}
+	// The fake cannot say what the model does: it counts as no tools.
+	if m, _ := models[0].(map[string]any); m["name"] != "qwen3:14b" || m["tools"] != false {
+		t.Fatalf("model: %v", m)
+	}
+	// A local session without the proxy is refused, and nothing is created.
+	code, _ = call(t, ts, "POST", "/api/v1/sessions", `{"project":"x","cli":"local","model":"qwen3:14b"}`)
+	if code != 409 {
+		t.Fatalf("local session while off: %d", code)
+	}
+}

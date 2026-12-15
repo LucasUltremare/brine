@@ -115,6 +115,31 @@ export interface Machine {
   gpu_budget_bytes: number;
 }
 
+/** An installed model as a local session sees it (localai.SessionModel). */
+export interface SessionModel {
+  name: string;
+  size: number;
+  details: { parameter_size?: string; quantization_level?: string; family?: string };
+  /** It can call tools, which coding agents need. */
+  tools: boolean;
+}
+
+/** GET /api/v1/local-ai/session-models. */
+export interface SessionModels {
+  /** Local sessions can start (Brine's endpoint for containers is on). */
+  enabled: boolean;
+  /** The context, in tokens, every local session gets. */
+  context: number;
+  models: SessionModel[];
+  /** Why the models could not be listed (Ollama not running...). */
+  error?: string;
+}
+
+/** The models that can run a session first; the others after, by name. */
+export function splitSessionModels(ms: SessionModel[]): { usable: SessionModel[]; other: SessionModel[] } {
+  return { usable: ms.filter((m) => m.tools), other: ms.filter((m) => !m.tools) };
+}
+
 /** GET /api/v1/local-ai/hardware (hwinfo.Report): the raw detection. */
 export interface HardwareReport {
   os: string;

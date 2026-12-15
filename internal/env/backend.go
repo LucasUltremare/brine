@@ -72,6 +72,8 @@ type Mount struct {
 // CLI's whole folder. Items ending in ".md" are files, the others folders.
 var SetupItems = map[string][]string{
 	"claude": {".claude/CLAUDE.md", ".claude/agents", ".claude/commands", ".claude/skills"},
+	// Local sessions run Claude Code (local AI, beta).
+	"local":  {".claude/CLAUDE.md", ".claude/agents", ".claude/commands", ".claude/skills"},
 	"codex":  {".codex/AGENTS.md", ".codex/prompts"},
 	"gemini": {".gemini/GEMINI.md", ".gemini/commands"},
 }

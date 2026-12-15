@@ -87,6 +87,7 @@ type Service struct {
 	pulls   []*pull // in arrival order
 	working bool    // the download worker is running
 	facts   map[string]cachedFacts
+	tools   map[string]bool // name@digest -> can call tools (sessions.go)
 }
 
 // PullStatus is one download, as the API and events show it.
@@ -228,6 +229,8 @@ func (s *Service) Status(ctx context.Context) Status {
 	if st.Models, err = c.Models(ctx); err != nil {
 		st.Models, st.Error = []Model{}, err.Error()
 	}
+	// The context copies for sessions are Brine's own (sessions.go).
+	st.Models = slices.DeleteFunc(st.Models, func(m Model) bool { return IsContextModel(m.Name) })
 	slices.SortFunc(st.Models, func(a, b Model) int { return strings.Compare(a.Name, b.Name) })
 	if l, err := c.Loaded(ctx); err == nil {
 		st.Loaded = l
@@ -247,6 +250,11 @@ func (s *Service) Delete(ctx context.Context, name string) error {
 			return fmt.Errorf("%w: %s is not installed", ErrNotFound, n)
 		}
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	// Its context copy (sessions.go) shares the weights: without it they
+	// would stay on disk. It may not exist.
+	if !IsContextModel(n) {
+		_ = c.Delete(ctx, ContextModel(n))
 	}
 	s.log().Info("local model removed", "model", n)
 	s.publish(EventChanged, nil)
