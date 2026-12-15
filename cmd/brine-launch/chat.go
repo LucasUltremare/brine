@@ -22,6 +22,7 @@ import (
 // chatRoot, so each CLI keeps (and resumes) its own history there.
 //
 //	brine-launch chat --cli NAME --thread UUID [--resume [ID]] [--file PATH]...
+//	    [--llm-url URL --model NAME]  (--cli local: Claude Code with a local model, beta)
 //	    stdin: KEY=VALUE secret lines, a line "---", then the message
 //	brine-launch chat-stop --thread UUID
 
@@ -132,8 +133,10 @@ func chatPIDFile(thread string) string { return "/tmp/brine-chat-" + thread + ".
 
 func chatCmd(args []string) error {
 	fs := flag.NewFlagSet("chat", flag.ContinueOnError)
-	cli := fs.String("cli", "", "claude | codex | gemini")
+	cli := fs.String("cli", "", "claude | codex | gemini | local")
 	thread := fs.String("thread", "", "conversation id (UUID)")
+	llmURL := fs.String("llm-url", "", "--cli local: Brine's model proxy")
+	model := fs.String("model", "", "--cli local: the model")
 	resume := fs.String("resume", "", "continue the conversation (Codex: its thread id)")
 	var files fileList
 	fs.Var(&files, "file", "a file attached to the message (repeatable); removed when the turn ends")
@@ -151,7 +154,12 @@ func chatCmd(args []string) error {
 	if text == "" && len(files) == 0 {
 		return errors.New("empty message")
 	}
-	argv, err := chatArgv(*cli, *thread, *resume, os.Getenv("BRINE_MCP_URL"))
+	// A local conversation is Claude Code with other settings (local.go).
+	kind := *cli
+	if kind == "local" {
+		kind = "claude"
+	}
+	argv, err := chatArgv(kind, *thread, *resume, os.Getenv("BRINE_MCP_URL"))
 	if err != nil {
 		return err
 	}
@@ -159,11 +167,11 @@ func chatCmd(args []string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	in, err := buildInput(*cli, text, files)
+	in, err := buildInput(kind, text, files)
 	if err != nil {
 		return err
 	}
-	argv = addArgs(*cli, argv, in.args)
+	argv = addArgs(kind, argv, in.args)
 	// The persona also lives where each CLI reads project instructions, for
 	// the CLIs that have no system-prompt flag.
 	for _, f := range []string{"AGENTS.md", "GEMINI.md"} {
@@ -173,6 +181,18 @@ func chatCmd(args []string) error {
 		// Brine's tools hold a call open while they wait for a session or
 		// for the person's approval; Claude Code's own limit is shorter.
 		"MCP_TOOL_TIMEOUT=900000")
+	if *cli == "local" {
+		token := secrets["BRINE_LLM_TOKEN"]
+		delete(secrets, "BRINE_LLM_TOKEN")
+		if env, err = localEnv(env, *llmURL, *model, token); err != nil {
+			return err
+		}
+		for _, k := range localVars {
+			delete(secrets, k)
+		}
+	} else if *llmURL != "" || *model != "" {
+		return errors.New("--llm-url and --model are for --cli local")
+	}
 	if key, ok := secrets["OPENAI_API_KEY"]; ok && *cli == "codex" {
 		delete(secrets, "OPENAI_API_KEY")
 		// In the machine's home, so the conversation can be resumed after

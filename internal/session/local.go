@@ -90,3 +90,50 @@ func (m *Manager) LocalModel(ctx context.Context, sessionID string) (string, err
 	}
 	return x.Model, nil
 }
+
+// ChatLocal readies model for a chat turn on Brine's machine (local AI,
+// beta). It returns the proxy's URL and the model's name as requests must
+// use it.
+func (m *Manager) ChatLocal(ctx context.Context, model string) (proxyURL, served string, err error) {
+	if !m.LocalEnabled() {
+		return "", "", fmt.Errorf("%w: %v", ErrConflict, ErrLocalOff)
+	}
+	if model == "" {
+		return "", "", fmt.Errorf("%w: choose an installed model for a local conversation", ErrBadRequest)
+	}
+	if m.local.Normalize != nil {
+		if model, err = m.local.Normalize(model); err != nil {
+			return "", "", fmt.Errorf("%w: %v", ErrBadRequest, err)
+		}
+	}
+	if served, err = m.local.Prepare(ctx, model); err != nil {
+		return "", "", fmt.Errorf("%w: %v", ErrBadRequest, err)
+	}
+	return m.local.URL, served, nil
+}
+
+// NormalizeModel gives a local model name its canonical form.
+func (m *Manager) NormalizeModel(model string) (string, error) {
+	if m.local.Normalize == nil {
+		return model, nil
+	}
+	n, err := m.local.Normalize(model)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrBadRequest, err)
+	}
+	return n, nil
+}
+
+// IsChatMachine reports whether sessionID is Brine's machine, running. Its
+// chat turns may use any model readied for local use (the conversation
+// picks it); the proxy checks that.
+func (m *Manager) IsChatMachine(ctx context.Context, sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	x, err := m.st.Session(ctx, sessionID)
+	if err != nil || x.ID != sessionID || (x.Status != store.StatusRunning && x.Status != store.StatusCreating) || x.CLI != "shell" || x.Name != MachineName {
+		return false
+	}
+	return m.IsAgent(ctx, x)
+}

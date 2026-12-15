@@ -235,3 +235,38 @@ func TestInFlightLimit(t *testing.T) {
 		t.Fatalf("slots not released: %v", p.inFlight)
 	}
 }
+
+func TestChatMachineNamesReadiedModels(t *testing.T) {
+	u := &upstream{}
+	up := httptest.NewServer(u)
+	defer up.Close()
+	p := &Proxy{
+		Check: func(tok string) (string, bool) { return "s-machine", tok == "tok-machine" },
+		Resolve: func(context.Context, string) (Target, error) {
+			return Target{BaseURL: up.URL, Allow: func(m string) bool { return strings.HasSuffix(m, "-brine-32k") }}, nil
+		},
+	}
+	srv := httptest.NewServer(p)
+	defer srv.Close()
+	send := func(body string) int {
+		req, _ := http.NewRequest("POST", srv.URL+"/llm/v1/messages", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok-machine")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if c := send(`{"model":"qwen3:14b-brine-32k","messages":[]}`); c != 200 || u.body["model"] != "qwen3:14b-brine-32k" {
+		t.Fatalf("readied model: %d %v", c, u.body)
+	}
+	for _, b := range []string{`{"model":"qwen3:14b","messages":[]}`, `{"model":"","messages":[]}`, `{"messages":[]}`, `{"model":7}`} {
+		if c := send(b); c != 403 {
+			t.Fatalf("%s: %d", b, c)
+		}
+	}
+	if len(u.paths) != 1 {
+		t.Fatalf("upstream calls: %v", u.paths)
+	}
+}

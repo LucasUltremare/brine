@@ -433,10 +433,15 @@ func up(args []string) error {
 		llm := &llmproxy.Proxy{Check: tokens.CheckLLM, Log: log,
 			Resolve: func(ctx context.Context, id string) (llmproxy.Target, error) {
 				model, err := m.LocalModel(ctx, id)
-				if err != nil {
-					return llmproxy.Target{}, err
+				if err == nil {
+					return llmproxy.Target{BaseURL: localAI.URL(ctx), Model: localai.ContextModel(model)}, nil
 				}
-				return llmproxy.Target{BaseURL: localAI.URL(ctx), Model: localai.ContextModel(model)}, nil
+				// Brine's chat: each conversation picks its model, which
+				// was readied (and checked for tools) for local use.
+				if m.IsChatMachine(ctx, id) {
+					return llmproxy.Target{BaseURL: localAI.URL(ctx), Allow: localai.IsContextModel}, nil
+				}
+				return llmproxy.Target{}, err
 			}}
 		endpoints := http.NewServeMux()
 		endpoints.Handle(llmproxy.Prefix+"/", llm)

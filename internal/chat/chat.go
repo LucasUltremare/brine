@@ -152,6 +152,19 @@ type Sent struct {
 // a new conversation on cli ("" picks a connected one). files are paths in
 // Brine's machine (session.AddFile); they are removed once Brine answered.
 func (s *Service) Send(ctx context.Context, threadID, cli, text string, files ...string) (Sent, error) {
+	return s.SendModel(ctx, threadID, cli, "", text, files...)
+}
+
+// localMachine is what a conversation with a local model (beta) needs from
+// the session manager.
+type localMachine interface {
+	ChatLocal(ctx context.Context, model string) (proxyURL, served string, err error)
+	NormalizeModel(model string) (string, error)
+}
+
+// SendModel is Send; a new conversation on the "local" CLI (local AI, beta)
+// also names its model, which must be installed and able to call tools.
+func (s *Service) SendModel(ctx context.Context, threadID, cli, model, text string, files ...string) (Sent, error) {
 	text = strings.TrimSpace(text)
 	if len(files) > MaxFiles {
 		return Sent{}, fmt.Errorf("%w: at most %d files per message", session.ErrBadRequest, MaxFiles)
@@ -183,6 +196,22 @@ func (s *Service) Send(ctx context.Context, threadID, cli, text string, files ..
 			text = path.Base(files[0]) // the conversation's title, and what Brine reads
 		}
 		t = store.ChatThread{ID: newID(), Title: title(text), CLI: c, CreatedAt: now, UpdatedAt: now}
+		if c == session.CLILocal {
+			lm, ok := s.M.(localMachine)
+			if !ok {
+				return Sent{}, fmt.Errorf("%w: local models are not available", session.ErrConflict)
+			}
+			if t.Model, err = lm.NormalizeModel(model); err != nil {
+				return Sent{}, err
+			}
+			// Checked now, so a model that cannot call tools fails here
+			// and not in the middle of the turn.
+			if _, _, err := lm.ChatLocal(ctx, t.Model); err != nil {
+				return Sent{}, err
+			}
+		} else if model != "" {
+			return Sent{}, fmt.Errorf("%w: a model is only chosen for local conversations", session.ErrBadRequest)
+		}
 	} else {
 		var err error
 		if t, err = s.St.ChatThread(ctx, threadID); err != nil {
@@ -318,6 +347,18 @@ func (s *Service) runTurn(ctx context.Context, t store.ChatThread, tu *turn, tex
 		return errors.New("this runtime cannot run the chat")
 	}
 	argv := []string{"brine-launch", "chat", "--cli", t.CLI, "--thread", t.ID}
+	if t.CLI == session.CLILocal {
+		lm, ok := s.M.(localMachine)
+		if !ok {
+			return errors.New("local models are not available")
+		}
+		proxy, served, err := lm.ChatLocal(ctx, t.Model)
+		if err != nil {
+			return err
+		}
+		// Neither is a secret; the proxy token comes on stdin.
+		argv = append(argv, "--llm-url", proxy, "--model", served)
+	}
 	if t.CLISession != "" {
 		resume := "1"
 		if t.CLI == "codex" {

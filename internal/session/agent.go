@@ -230,6 +230,12 @@ func (m *Manager) ChatCLI(ctx context.Context, want string) (string, error) {
 	if want == "" {
 		return m.agentCLI(ctx), nil
 	}
+	if want == CLILocal { // Claude Code with a local model (beta)
+		if !m.LocalEnabled() {
+			return "", fmt.Errorf("%w: %v", ErrConflict, ErrLocalOff)
+		}
+		return CLILocal, nil
+	}
 	for _, c := range chatCLIs {
 		if c == want {
 			return c, nil
@@ -243,7 +249,13 @@ func (m *Manager) ChatCLI(ctx context.Context, want string) (string, error) {
 // stdin.
 func (m *Manager) ChatSecrets(ctx context.Context, x store.Session, cli string) (map[string]string, error) {
 	out := map[string]string{}
-	if m.creds != nil {
+	if cli == CLILocal {
+		// No account: the machine's proxy token instead.
+		if !m.LocalEnabled() {
+			return nil, fmt.Errorf("%w: %v", ErrConflict, ErrLocalOff)
+		}
+		out["BRINE_LLM_TOKEN"] = m.local.Token(x.ID)
+	} else if m.creds != nil {
 		l, err := m.creds.Launch(ctx, cli)
 		if err != nil {
 			return nil, err

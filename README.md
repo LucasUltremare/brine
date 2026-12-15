@@ -103,7 +103,8 @@ pinned. Connect them in **Settings → Accounts**:
 | Antigravity | Google, in the sign-in terminal (`agy login --no-browser`), or a Gemini API key |
 | GitHub      | `gh auth login`, to list and clone your repositories and open pull requests     |
 
-Brine's own chat uses Claude Code, Codex or Gemini CLI.
+Brine's own chat uses Claude Code, Codex or Gemini CLI, or (beta, experimental) Claude Code with
+a local model.
 
 **Local AI (beta).** Settings → Local AI manages models in [Ollama](https://ollama.com)
 on this computer. A session with the **Local (beta)** agent runs Claude Code with one of
@@ -219,7 +220,9 @@ docs/              design notes and the UI mockups
   reach the CLI only on `brine-launch start`'s (or `brine-launch chat`'s) stdin.
 - Brine's chat never calls a model API: each turn runs the official CLI headless
   (`claude -p`, `codex exec`, `gemini -p`) in Brine's machine, with only the Brine MCP
-  tools and Brine's own instructions. See [brine-chat.md](docs/brine-chat.md).
+  tools and Brine's own instructions. See [brine-chat.md](docs/brine-chat.md). A local
+  conversation (beta) runs `claude -p` too, against the `/llm/` proxy below; Brine's machine
+  may name any model readied for local use (`*-brine-32k`), and nothing else.
 - After a container starts, host-side git never runs inside a session clone, because the
   agent controls that clone's config.
 - Local AI (beta): a session never gets the model server's address. Its CLI talks to

@@ -9,7 +9,8 @@
 //     which Claude Code speaks), never Ollama's own API (pull, delete,
 //     create, copy, push…),
 //   - replaces the model in every request with the session's own, so a
-//     session cannot load another model,
+//     session cannot load another model (Brine's own chat may name any
+//     model readied for local use, see Target.Allow),
 //   - drops the caller's headers except a few harmless ones (no
 //     credentials go upstream), bounds the request size and the number of
 //     requests in flight per session, and refuses browsers (Origin).
@@ -57,6 +58,9 @@ type Target struct {
 	BaseURL string
 	// Model replaces the model in every request.
 	Model string
+	// Allow, when Model is "", decides which model a request may name
+	// (Brine's chat, whose conversations each pick one). Nil allows none.
+	Allow func(model string) bool
 }
 
 // Proxy serves Prefix. Check and Resolve are required.
@@ -173,8 +177,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusRequestEntityTooLarge, "request_too_large", "the request is too large")
 		return
 	}
-	body, err = withModel(body, t.Model)
-	if err != nil {
+	body, err = withModel(body, t)
+	if errors.Is(err, errModel) {
+		p.log().Warn("llm proxy: model refused", "session", id)
+		fail(w, http.StatusForbidden, "permission_error", err.Error())
+		return
+	} else if err != nil {
 		fail(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
@@ -222,11 +230,23 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.log().Debug("llm proxy", "session", id, "route", key, "status", resp.StatusCode, "ms", time.Since(start).Milliseconds())
 }
 
-// withModel sets the request's model. The body must be a JSON object.
-func withModel(body []byte, model string) ([]byte, error) {
+// errModel: the request names a model the caller may not use.
+var errModel = errors.New("this model is not available here")
+
+// withModel sets (or checks) the request's model. The body must be a JSON
+// object.
+func withModel(body []byte, t Target) ([]byte, error) {
 	var req map[string]json.RawMessage
 	if err := json.Unmarshal(body, &req); err != nil || req == nil {
 		return nil, errors.New("the request must be a JSON object")
+	}
+	model := t.Model
+	if model == "" {
+		var asked string
+		if err := json.Unmarshal(req["model"], &asked); err != nil || asked == "" || t.Allow == nil || !t.Allow(asked) {
+			return nil, errModel
+		}
+		model = asked
 	}
 	m, _ := json.Marshal(model)
 	req["model"] = m

@@ -35,6 +35,7 @@ import { BrineCube, CLI_COLOR } from "../components/cli-cube";
 import { InlineApprovals, ModeSwitch } from "../components/agent";
 import { AutopilotSummary, PlanPanel, StopAutopilot } from "../components/autopilot";
 import { Icon } from "../components/icons";
+import { BetaTag, LocalModelPicker } from "../components/local-ai";
 import { MenuButton } from "../components/menu";
 import { Sheet } from "../components/sheet";
 import { Sidebar } from "../components/shell";
@@ -42,7 +43,12 @@ import { Sidebar } from "../components/shell";
 // The shell tab needs xterm.js: load it only when opened.
 const MachineShell = lazy(() => import("./terminal").then((m) => ({ default: m.MachineShell })));
 
-const CLI_NAME: Record<ChatCLI, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI" };
+const CLI_NAME: Record<ChatCLI, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  gemini: "Gemini CLI",
+  local: "Local (beta)",
+};
 
 /** Tracks the visual viewport so the composer sits above the phone keyboard. */
 function useViewportHeight(): number | null {
@@ -312,6 +318,7 @@ export function ChatView({
   const [sending, setSending] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [pick, setPick] = useState<ChatCLI | "">("");
+  const [model, setModel] = useState("");
   const cli: ChatCLI | "" = chat.thread?.cli ?? (pick || ov?.default || "");
   const connected = ov?.clis.filter((c) => c.connected) ?? [];
   const scroller = useRef<HTMLDivElement>(null);
@@ -332,11 +339,19 @@ export function ChatView({
     async (text: string, attached: File[] = []) => {
       text = text.trim();
       if ((!text && !attached.length) || sending || chat.running || readOnly) return;
+      const local = !threadId && cli === "local";
+      if (local && !model) return onError("Choose a local model first.");
       setSending(true);
       stick.current = true;
       try {
         const paths = await Promise.all(attached.map(addChatFile));
-        const r = await chatApi.send(text, threadId ?? undefined, threadId ? undefined : cli || undefined, paths);
+        const r = await chatApi.send(
+          text,
+          threadId ?? undefined,
+          threadId ? undefined : cli || undefined,
+          paths,
+          local ? model : undefined,
+        );
         setDraft("");
         setFiles([]);
         lastSent = { id: r.user.id, files: attached };
@@ -354,7 +369,7 @@ export function ChatView({
         setSending(false);
       }
     },
-    [sending, chat, readOnly, threadId, cli, onError, onThread],
+    [sending, chat, readOnly, threadId, cli, model, onError, onThread],
   );
 
   const stop = () => {
@@ -409,6 +424,20 @@ export function ChatView({
           </div>
         )}
       </div>
+      {cli === "local" ? (
+        <div className={cn("mx-auto w-full max-w-[760px] shrink-0 px-3 pb-2", !narrow && "lg:px-6")}>
+          {chat.thread ? (
+            <LocalChatNote model={chat.thread.model} />
+          ) : (
+            <LocalModelPicker
+              purpose="chat"
+              value={model}
+              onChange={setModel}
+              onSettings={() => navigate("/settings/local-ai")}
+            />
+          )}
+        </div>
+      ) : null}
       <Composer
         value={draft}
         onChange={setDraft}
@@ -426,6 +455,20 @@ export function ChatView({
         narrow={narrow}
       />
     </>
+  );
+}
+
+/** Above a local conversation: it is a beta, and answers are worse. */
+export function LocalChatNote({ model }: { model?: string }) {
+  return (
+    <div className="note" role="note">
+      <Icon name="warn" size={15} />
+      <span>
+        <BetaTag /> Experimental: this conversation runs on a local model
+        {model ? <span className="mono"> {model}</span> : null}. Its answers are much worse than Claude&rsquo;s, and it
+        can get Brine&rsquo;s tools wrong: check what it does before you approve.
+      </span>
+    </div>
   );
 }
 

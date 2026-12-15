@@ -123,3 +123,13 @@ describe("LocalModelChoice", () => {
     );
   });
 });
+
+describe("LocalChatNote", () => {
+  it("marks a local conversation as an experimental beta", async () => {
+    const { LocalChatNote } = await import("../pages/brine");
+    const html = renderToStaticMarkup(<LocalChatNote model="qwen3:14b" />);
+    expect(html).toContain("Beta");
+    expect(html).toContain("Experimental");
+    expect(html).toContain("qwen3:14b");
+  });
+});

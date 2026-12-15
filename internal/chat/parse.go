@@ -134,7 +134,7 @@ type parser interface{ feed(line []byte, b *builder) }
 type ender interface{ end(b *builder) }
 
 func parserFor(cli string) parser {
-	switch cli {
+	switch cli { // "local" is Claude Code too
 	case "codex":
 		return &codexParser{}
 	case "gemini":

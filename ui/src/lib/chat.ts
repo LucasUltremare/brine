@@ -5,7 +5,8 @@ import { ApiError } from "./api";
 import { useFeed, useFeedEvent } from "./feed";
 import type { Session } from "./sessions";
 
-export type ChatCLI = "claude" | "codex" | "gemini";
+/** "local" is Claude Code with a local model (local AI, beta). */
+export type ChatCLI = "claude" | "codex" | "gemini" | "local";
 
 export interface ChatPart {
   /** file: something the person attached; only its name is kept. */
@@ -31,6 +32,8 @@ export interface ChatThread {
   id: string;
   title: string;
   cli: ChatCLI;
+  /** The local model of a "local" conversation. */
+  model?: string;
   created_at: number;
   updated_at: number;
 }
@@ -62,12 +65,14 @@ export const chatApi = {
       "GET",
       `/api/v1/chat/${encodeURIComponent(id)}`,
     ),
-  send: (text: string, thread?: string, cli?: ChatCLI, files: string[] = []) =>
+  /** model: the local model of a new "local" conversation. */
+  send: (text: string, thread?: string, cli?: ChatCLI, files: string[] = [], model?: string) =>
     send<{ thread: ChatThread; user: ChatMessage; assistant: ChatMessage }>("POST", "/api/v1/chat", {
       text,
       ...(thread ? { thread } : {}),
       ...(cli ? { cli } : {}),
       ...(files.length ? { files } : {}),
+      ...(model ? { model } : {}),
     }),
   stop: (id: string) => send<{ ok: boolean }>("POST", `/api/v1/chat/${encodeURIComponent(id)}/stop`),
   remove: (id: string) => send<{ ok: boolean }>("DELETE", `/api/v1/chat/${encodeURIComponent(id)}`),

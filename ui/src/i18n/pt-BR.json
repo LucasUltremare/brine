@@ -1116,5 +1116,7 @@
   "No installed model can call tools, which coding agents need. Install one in {0}.": "Nenhum modelo instalado sabe chamar ferramentas, o que agentes de código precisam. Instale um em {0}.",
   "Local model": "Modelo local",
   "Not listed because they cannot call tools: {0}.": "Fora da lista porque não sabem chamar ferramentas: {0}.",
-  "Local (beta)": "Local (beta)"
+  "Local (beta)": "Local (beta)",
+  "Choose a local model first.": "Escolha um modelo local primeiro.",
+  "Experimental: this conversation runs on a local model{0}. Its answers are much worse than Claude’s, and it can get Brine’s tools wrong: check what it does before you approve.": "Experimental: esta conversa roda num modelo local{0}. As respostas são bem piores que as do Claude, e ele pode usar errado as ferramentas do Brine: confira o que ele faz antes de aprovar."
 }

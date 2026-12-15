@@ -43,6 +43,10 @@ func (s *Server) getChat(w http.ResponseWriter, r *http.Request) {
 		}
 		out.CLIs = append(out.CLIs, c)
 	}
+	// Local AI (beta): Claude Code with a local model; no account needed.
+	if s.LocalAI != nil && s.M.LocalEnabled() {
+		out.CLIs = append(out.CLIs, chatCLI{ID: session.CLILocal, Name: "Local (beta)", Connected: true})
+	}
 	if out.Enabled {
 		out.Default, _ = s.M.ChatCLI(ctx, "")
 		list, err := s.M.Store().ChatThreads(ctx, 200)
@@ -74,7 +78,9 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Thread string `json:"thread"`
 		CLI    string `json:"cli"`
-		Text   string `json:"text"`
+		// Model is the local model of a new "local" conversation (beta).
+		Model string `json:"model"`
+		Text  string `json:"text"`
 		// Files are paths POST /api/v1/chat/files answered.
 		Files []string `json:"files"`
 	}
@@ -82,7 +88,7 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	sent, err := s.Chat.Send(r.Context(), req.Thread, req.CLI, req.Text, req.Files...)
+	sent, err := s.Chat.SendModel(r.Context(), req.Thread, req.CLI, req.Model, req.Text, req.Files...)
 	if err != nil {
 		writeErr(w, err)
 		return

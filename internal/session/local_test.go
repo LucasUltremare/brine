@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/LucasUltremare/brine/internal/env"
+	"github.com/LucasUltremare/brine/internal/store"
 )
 
 func TestLocalSessions(t *testing.T) {
@@ -16,6 +17,9 @@ func TestLocalSessions(t *testing.T) {
 	m.SetCredentials(&fakeCreds{})
 
 	// Off until the daemon connects the proxy.
+	if _, err := m.ChatCLI(ctx, CLILocal); !errors.Is(err, ErrConflict) {
+		t.Fatalf("local chat while off: %v", err)
+	}
 	if _, _, err := m.Create(ctx, CreateRequest{Project: "api", CLI: CLILocal, Model: "qwen3:14b"}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("local while off: %v", err)
 	}
@@ -47,6 +51,20 @@ func TestLocalSessions(t *testing.T) {
 		}
 	}
 
+	if c, err := m.ChatCLI(ctx, CLILocal); err != nil || c != CLILocal {
+		t.Fatalf("local chat: %q %v", c, err)
+	}
+	if url, served, err := m.ChatLocal(ctx, "qwen3"); err != nil || served != "qwen3:latest-brine-32k" || url == "" {
+		t.Fatalf("chat model: %q %q %v", url, served, err)
+	}
+	// A local chat turn gets the proxy token, never the Claude account.
+	sec, err := m.ChatSecrets(ctx, store.Session{ID: "s-machine"}, CLILocal)
+	if err != nil || sec["BRINE_LLM_TOKEN"] != "brine_llm_s-machine_TOKENCANARY" || sec["CLAUDE_CODE_OAUTH_TOKEN"] != "" {
+		t.Fatalf("chat secrets: %v %v", sec, err)
+	}
+	if m.IsChatMachine(ctx, "s-machine") {
+		t.Fatal("an unknown session is the chat machine")
+	}
 	x, _, err := m.Create(ctx, CreateRequest{Project: "api", CLI: CLILocal, Model: "qwen3:14b"})
 	if err != nil {
 		t.Fatal(err)
@@ -99,5 +117,29 @@ func TestLocalSessions(t *testing.T) {
 	}
 	if _, err := m.LocalModel(ctx, x.ID); !errors.Is(err, ErrSessionEnded) {
 		t.Fatalf("deleted: %v", err)
+	}
+}
+
+func TestIsChatMachine(t *testing.T) {
+	ctx := context.Background()
+	m, _, _ := setup(t, 8)
+	m.SetAgent(AgentConfig{MCPURL: "http://host.docker.internal:7434/mcp", Token: func(id string) string { return "a-" + id }})
+	x, err := m.BrineMachine(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.IsChatMachine(ctx, x.ID) || m.IsChatMachine(ctx, x.Name) {
+		t.Fatalf("machine %+v", x)
+	}
+	// An agent session that is not the machine, or a normal shell, is not.
+	y, _, err := m.Create(ctx, CreateRequest{Project: "api", CLI: "shell", Name: "brine"})
+	if err == nil && m.IsChatMachine(ctx, y.ID) {
+		t.Fatal("a project's shell named brine counts as the machine")
+	}
+	if _, err := m.Do(ctx, x.ID, Stop); err != nil {
+		t.Fatal(err)
+	}
+	if m.IsChatMachine(ctx, x.ID) {
+		t.Fatal("a stopped machine")
 	}
 }

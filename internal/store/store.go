@@ -191,7 +191,8 @@ var migrations = []string{
 	ALTER TABLE tasks ADD COLUMN release TEXT NOT NULL DEFAULT '';`,
 
 	// Local AI (beta): the model a "local" session runs.
-	`ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT '';
+	ALTER TABLE chat_threads ADD COLUMN model TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens (and migrates) the database at path.

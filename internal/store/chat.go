@@ -11,9 +11,11 @@ import (
 // ChatThread is one conversation in Brine's chat. It stays with the CLI it
 // started on, since each CLI keeps (and resumes) its own history.
 type ChatThread struct {
-	ID         string `json:"id"`
-	Title      string `json:"title"`
-	CLI        string `json:"cli"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	CLI   string `json:"cli"`
+	// Model is the local model of a "local" conversation (local AI, beta).
+	Model      string `json:"model,omitempty"`
 	CLISession string `json:"-"` // the CLI's own id to resume (Codex)
 	CreatedAt  int64  `json:"created_at"`
 	UpdatedAt  int64  `json:"updated_at"`
@@ -42,14 +44,14 @@ type ChatMessage struct {
 
 // AddChatThread creates a conversation.
 func (s *Store) AddChatThread(ctx context.Context, t ChatThread) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO chat_threads(id,title,cli,cli_session,created_at,updated_at) VALUES(?,?,?,?,?,?)`,
-		t.ID, t.Title, t.CLI, t.CLISession, t.CreatedAt, t.UpdatedAt)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO chat_threads(id,title,cli,cli_session,created_at,updated_at,model) VALUES(?,?,?,?,?,?,?)`,
+		t.ID, t.Title, t.CLI, t.CLISession, t.CreatedAt, t.UpdatedAt, t.Model)
 	return err
 }
 
 // ChatThreads lists conversations, most recent first.
 func (s *Store) ChatThreads(ctx context.Context, limit int) ([]ChatThread, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,title,cli,cli_session,created_at,updated_at FROM chat_threads ORDER BY updated_at DESC LIMIT ?`, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,title,cli,cli_session,created_at,updated_at,model FROM chat_threads ORDER BY updated_at DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +59,7 @@ func (s *Store) ChatThreads(ctx context.Context, limit int) ([]ChatThread, error
 	out := []ChatThread{}
 	for rows.Next() {
 		var t ChatThread
-		if err := rows.Scan(&t.ID, &t.Title, &t.CLI, &t.CLISession, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &t.CLI, &t.CLISession, &t.CreatedAt, &t.UpdatedAt, &t.Model); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -68,8 +70,8 @@ func (s *Store) ChatThreads(ctx context.Context, limit int) ([]ChatThread, error
 // ChatThread returns one conversation.
 func (s *Store) ChatThread(ctx context.Context, id string) (ChatThread, error) {
 	var t ChatThread
-	err := s.db.QueryRowContext(ctx, `SELECT id,title,cli,cli_session,created_at,updated_at FROM chat_threads WHERE id=?`, id).
-		Scan(&t.ID, &t.Title, &t.CLI, &t.CLISession, &t.CreatedAt, &t.UpdatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT id,title,cli,cli_session,created_at,updated_at,model FROM chat_threads WHERE id=?`, id).
+		Scan(&t.ID, &t.Title, &t.CLI, &t.CLISession, &t.CreatedAt, &t.UpdatedAt, &t.Model)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, ErrNotFound
 	}
