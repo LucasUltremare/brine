@@ -1,4 +1,6 @@
 pnpm-lock.yaml
+video/package-lock.json
+video/out/
 dist/
 internal/web/ui/
 # Mockup pages (static HTML exported as-is)

@@ -1,0 +1,153 @@
+@import "@fontsource-variable/sora";
+@import "@fontsource-variable/jetbrains-mono";
+@import "../../ui/src/motion.css";
+
+/* Brine Graphite palette & surface tokens (mirrored from ui/src/styles.css) */
+:root {
+  --font-sans: "Sora Variable", ui-sans-serif, system-ui, sans-serif;
+  --mono: "JetBrains Mono Variable", ui-monospace, Menlo, monospace;
+
+  --ink: 255 255 255;
+  --sink: rgb(0 0 0 / 0.34);
+  --sink-2: rgb(0 0 0 / 0.44);
+
+  --g-950: #0f0f10;
+  --g-900: #1c1c1e;
+  --g-800: #232325;
+  --g-700: #2e2e31;
+  --g-600: #3d3d41;
+  --g-500: #55555a;
+  --g-400: #77777c;
+  --g-300: #8e8e93;
+
+  --w-50: #fafafa;
+  --w-100: #ededee;
+  --w-200: #d6d6d8;
+  --w-300: #bdbdc1;
+  --w-400: #a8a8ad;
+
+  --wait: #ff944a;
+  --wait-2: #ffb27a;
+  --green: #4ad4a0;
+  --done: #8fcdea;
+  --danger: #f87171;
+
+  --cli-claude: #ff944a;
+  --cli-codex: #82c5e6;
+  --cli-gemini: #a78bfa;
+  --cli-antigravity: #f58fb8;
+  --cli-shell: #94aacd;
+
+  --bg: var(--g-950);
+  --panel: #161617;
+  --surface: var(--g-900);
+  --raised: var(--g-800);
+  --pop: #252527;
+  --line: rgb(var(--ink) / 0.08);
+  --line-2: rgb(var(--ink) / 0.14);
+  --edge: inset 0 1px 0 rgb(var(--ink) / 0.07);
+
+  --t1: var(--w-50);
+  --t2: var(--w-200);
+  --t3: var(--g-300);
+  --t4: var(--g-400);
+
+  --primary: #f4f4f5;
+  --on-primary: #0f0f10;
+  --term-bg: #0a0a0b;
+
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 18px;
+  --r-xl: 24px;
+  --r-2xl: 28px;
+
+  --shadow-pop: 0 28px 70px -16px rgb(0 0 0 / 0.78), 0 0 0 1px rgb(var(--ink) / 0.05);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='.07'/%3E%3C/svg%3E");
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  color: var(--t2);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+.v-stage {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background-color: var(--bg);
+  background-image: var(--grain);
+  font-family: var(--font-sans);
+  color: var(--t2);
+}
+
+.v-mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.v-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--edge);
+}
+
+.v-glass {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 94%, white), var(--panel));
+  border: 1px solid rgb(var(--ink) / 0.1);
+  border-radius: var(--r-2xl);
+  box-shadow:
+    inset 0 1px 0 rgb(var(--ink) / 0.11),
+    0 40px 90px -28px rgb(0 0 0 / 0.9);
+}
+
+.v-orb {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 36px;
+  background:
+    radial-gradient(70% 70% at 50% 35%, rgb(74 212 160 / 0.24), transparent 72%),
+    linear-gradient(180deg, rgb(var(--ink) / 0.08), rgb(var(--ink) / 0.015));
+  border: 1px solid rgb(var(--ink) / 0.1);
+}
+
+.v-horizon::before {
+  content: "";
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: 0;
+  height: 220px;
+  background: radial-gradient(50% 100% at 50% 100%, rgb(74 212 160 / 0.2), rgb(130 197 230 / 0.1) 48%, transparent 76%);
+  pointer-events: none;
+}
+
+.v-horizon::after {
+  content: "";
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(130 197 230 / 0.45) 25%,
+    rgb(74 212 160 / 0.75) 50%,
+    rgb(130 197 230 / 0.45) 75%,
+    transparent
+  );
+  pointer-events: none;
+}
