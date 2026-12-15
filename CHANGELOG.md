@@ -5,6 +5,8 @@ version is listed as unreleased.
 
 ## Unreleased
 
+- Subtle motion: pages, lists and the chat fade and slide in. Off when the system asks for
+  reduced motion.
 - **Settings → Brine agent** writes the SSH line for another computer with the account Brine
   runs as and the address you opened Brine with (a Tailscale name or an IP), instead of
   `you@server`. It keeps the placeholder on localhost and on a Cloudflare Tunnel, which SSH
