@@ -457,9 +457,9 @@ func (m *Manager) spec(x store.Session) env.Spec {
 		sp.Env["BRINE_MCP_URL"] = m.agent.MCPURL
 	}
 	if x.CLI == CLILocal && m.LocalEnabled() {
-		// Only to reach Brine's /llm/ proxy; the token comes on stdin.
+		// Only to reach Brine's /llm/ proxy; the token comes on stdin. Never
+		// HostLoopback: LocalReady refuses local sessions that need it.
 		sp.HostGateway = true
-		sp.HostLoopback = m.local.HostLoopback
 		sp.Env["BRINE_LLM_URL"] = m.local.URL
 		sp.Env["BRINE_LLM_MODEL"] = x.Model
 	}
@@ -484,8 +484,8 @@ func (m *Manager) launch(ctx context.Context, x store.Session) error {
 		l.Secrets["BRINE_MCP_TOKEN"] = m.agent.Token(x.ID)
 	}
 	if x.CLI == CLILocal {
-		if !m.LocalEnabled() {
-			return ErrLocalOff
+		if err := m.LocalReady(); err != nil {
+			return err
 		}
 		if l.Secrets == nil {
 			l.Secrets = map[string]string{}

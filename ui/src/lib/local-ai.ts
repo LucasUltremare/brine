@@ -128,6 +128,8 @@ export interface SessionModel {
 export interface SessionModels {
   /** Local sessions can start (Brine's endpoint for containers is on). */
   enabled: boolean;
+  /** "loopback": refused, the container would reach the computer's whole localhost. */
+  blocked?: "loopback";
   /** The context, in tokens, every local session gets. */
   context: number;
   models: SessionModel[];

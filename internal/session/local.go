@@ -20,7 +20,8 @@ type LocalConfig struct {
 	URL string
 	// Token returns one session's proxy token.
 	Token func(sessionID string) string
-	// HostLoopback: URL is on the host's loopback (see env.Spec).
+	// HostLoopback: containers reach URL only with the host's whole loopback
+	// opened to them (see env.Spec). Local models are refused then.
 	HostLoopback bool
 	// Prepare checks that a model can run a session and readies it. It
 	// returns the model's name as the session's requests must use it.
@@ -34,13 +35,28 @@ type LocalConfig struct {
 func (m *Manager) SetLocal(c LocalConfig) { m.local = c }
 
 // LocalEnabled reports whether local sessions can start.
-func (m *Manager) LocalEnabled() bool {
-	return m.local.URL != "" && m.local.Token != nil && m.local.Prepare != nil
+func (m *Manager) LocalEnabled() bool { return m.LocalReady() == nil }
+
+// LocalReady says why local sessions and local chat cannot run here:
+// ErrLocalOff, ErrLocalLoopback, or nil when they can.
+func (m *Manager) LocalReady() error {
+	if m.local.URL == "" || m.local.Token == nil || m.local.Prepare == nil {
+		return ErrLocalOff
+	}
+	if m.local.HostLoopback {
+		return ErrLocalLoopback
+	}
+	return nil
 }
 
 // ErrLocalOff: local sessions need the MCP endpoint (which also serves the
 // proxy) and local AI.
 var ErrLocalOff = errors.New("local models are not available: Brine's endpoint for containers is off (--mcp-listen)")
+
+// ErrLocalLoopback: the container would reach everything that listens on the
+// host's loopback (Ollama's own API, Brine's UI, other programs), past the
+// proxy. A local model is too easily steered by what it reads for that.
+var ErrLocalLoopback = errors.New("local models are not available with rootless Podman and slirp4netns: their container would reach every program listening on this computer's localhost. Docker Engine or rootful Podman on Linux does not need that")
 
 // ErrSessionEnded: the session is not running (or not a local one), so its
 // proxy token no longer works.
@@ -54,8 +70,8 @@ func (m *Manager) prepareLocal(ctx context.Context, req *CreateRequest) error {
 		}
 		return nil
 	}
-	if !m.LocalEnabled() {
-		return fmt.Errorf("%w: %v", ErrConflict, ErrLocalOff)
+	if err := m.LocalReady(); err != nil {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}
 	if req.Model == "" {
 		return fmt.Errorf("%w: choose an installed model for a local session", ErrBadRequest)
@@ -77,7 +93,7 @@ func (m *Manager) prepareLocal(ctx context.Context, req *CreateRequest) error {
 // user chose it. Anything else (unknown, stopped, paused, trashed, another
 // CLI) is ErrSessionEnded: the proxy refuses it.
 func (m *Manager) LocalModel(ctx context.Context, sessionID string) (string, error) {
-	if sessionID == "" {
+	if sessionID == "" || !m.LocalEnabled() {
 		return "", ErrSessionEnded
 	}
 	x, err := m.st.Session(ctx, sessionID)
@@ -95,8 +111,8 @@ func (m *Manager) LocalModel(ctx context.Context, sessionID string) (string, err
 // beta). It returns the proxy's URL and the model's name as requests must
 // use it.
 func (m *Manager) ChatLocal(ctx context.Context, model string) (proxyURL, served string, err error) {
-	if !m.LocalEnabled() {
-		return "", "", fmt.Errorf("%w: %v", ErrConflict, ErrLocalOff)
+	if err := m.LocalReady(); err != nil {
+		return "", "", fmt.Errorf("%w: %v", ErrConflict, err)
 	}
 	if model == "" {
 		return "", "", fmt.Errorf("%w: choose an installed model for a local conversation", ErrBadRequest)
@@ -128,7 +144,7 @@ func (m *Manager) NormalizeModel(model string) (string, error) {
 // chat turns may use any model readied for local use (the conversation
 // picks it); the proxy checks that.
 func (m *Manager) IsChatMachine(ctx context.Context, sessionID string) bool {
-	if sessionID == "" {
+	if sessionID == "" || !m.LocalEnabled() {
 		return false
 	}
 	x, err := m.st.Session(ctx, sessionID)

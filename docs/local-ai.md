@@ -75,10 +75,12 @@ lists `GET /v1/models`. Not done, on purpose:
 - Ollama has no authentication. The proxy only limits what Brine hands out; it cannot stop
   a container that reaches Ollama by itself. Docker Desktop and Podman machines (macOS,
   Windows) let every container reach the host's loopback through `host.docker.internal` /
-  `host.containers.internal`, and so does rootless Podman with slirp4netns'
-  `allow_host_loopback`, which Brine uses for the agent's machine and local sessions when
-  the MCP endpoint is on loopback. A local session warns when it can reach port 11434
-  directly. On Linux with Docker Engine or rootful Podman, Ollama on `127.0.0.1` is out of
+  `host.containers.internal`. A local session warns when it can reach port 11434
+  directly.
+- Rootless Podman with slirp4netns reaches the MCP endpoint on loopback only with
+  `allow_host_loopback`, which opens everything on the host's loopback (Ollama, Brine's
+  UI, other programs). Brine uses it for the agent's machine, but refuses local sessions
+  and local chat there (`session.ErrLocalLoopback`). On Linux with Docker Engine or rootful Podman, Ollama on `127.0.0.1` is out of
   the containers' reach.
 - The proxy token is in the CLI's environment inside the container, like the account
   tokens of other sessions. It is worth only that session's model while that session runs.

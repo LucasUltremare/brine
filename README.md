@@ -112,7 +112,8 @@ those models instead of Claude (`brine session new --cli local --model qwen3:14b
 installed models that can call tools are offered, every local session gets a 32k-token
 context (Brine makes a copy of the model with that setting, `<model>-brine-32k`, which
 shares its weights), and Ollama 0.14 or later is needed. It is experimental: local models
-are much weaker than Claude.
+are much weaker than Claude. With rootless Podman and slirp4netns, local sessions and local
+chat are refused: their container would reach everything on the computer's localhost.
 
 Settings → Local AI → **Other runtimes (beta)** takes the address of a server with the
 OpenAI-compatible API (LM Studio, llama.cpp's `llama-server`) and lists its models. Brine
@@ -243,6 +244,5 @@ docs/              design notes and the UI mockups
   cookies upstream, refuses browsers, and bounds request size and requests in flight.
   Ollama's own API (pull, delete, create…) is never reachable through it. Ollama has no
   authentication, so where a container can reach the host's loopback anyway (Docker Desktop
-  and Podman machines on macOS and Windows, rootless Podman with `allow_host_loopback`) it
-  could call Ollama directly; a local session checks for that when it starts and prints a
+  and Podman machines on macOS and Windows) it could call Ollama directly; a local session checks for that when it starts and prints a
   warning. Keep Ollama on `127.0.0.1` (its default) and do not set `OLLAMA_HOST=0.0.0.0`.

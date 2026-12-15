@@ -52,7 +52,7 @@ func fakeOllama(t *testing.T) *httptest.Server {
 	return ts
 }
 
-func localAIServer(t *testing.T, with bool) (*httptest.Server, *store.Store) {
+func localAIServer(t *testing.T, with bool, setup ...func(*session.Manager)) (*httptest.Server, *store.Store) {
 	t.Helper()
 	data := t.TempDir()
 	st, err := store.Open(filepath.Join(data, "brine.db"))
@@ -61,6 +61,9 @@ func localAIServer(t *testing.T, with bool) (*httptest.Server, *store.Store) {
 	}
 	t.Cleanup(func() { st.Close() })
 	m := session.New(st, &okBackend{names: map[string]string{}}, gitx.New(), session.Config{DataDir: data, Image: "img", MaxActive: 1})
+	for _, f := range setup {
+		f(m)
+	}
 	srv := &Server{M: m}
 	if with {
 		srv.LocalAI = &localai.Service{St: st}
@@ -209,6 +212,18 @@ func TestLocalSessionModels(t *testing.T) {
 	code, _ = call(t, ts, "POST", "/api/v1/sessions", `{"project":"x","cli":"local","model":"qwen3:14b"}`)
 	if code != 409 {
 		t.Fatalf("local session while off: %d", code)
+	}
+}
+
+func TestLocalSessionModelsBlocked(t *testing.T) {
+	ts, _ := localAIServer(t, true, func(m *session.Manager) {
+		m.SetLocal(session.LocalConfig{URL: "http://10.0.2.2:7434/llm", Token: func(string) string { return "t" }, HostLoopback: true,
+			Prepare: func(_ context.Context, model string) (string, error) { return model, nil }})
+	})
+	call(t, ts, "PATCH", "/api/v1/local-ai/settings", `{"url":"`+fakeOllama(t).URL+`"}`)
+	code, body := call(t, ts, "GET", "/api/v1/local-ai/session-models", "")
+	if code != 200 || body["enabled"] != false || body["blocked"] != "loopback" {
+		t.Fatalf("session models: %d %v", code, body)
 	}
 }
 

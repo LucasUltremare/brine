@@ -70,6 +70,9 @@ func (s *Server) localSessionModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"enabled": s.M.LocalEnabled(), "context": localai.SessionContext, "models": []localai.SessionModel{}}
+	if errors.Is(s.M.LocalReady(), session.ErrLocalLoopback) {
+		out["blocked"] = "loopback"
+	}
 	ms, err := s.LocalAI.SessionModels(r.Context())
 	if err != nil {
 		out["error"] = err.Error()

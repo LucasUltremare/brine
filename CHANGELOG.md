@@ -25,6 +25,8 @@ version is listed as unreleased.
   proxy with a token for that session only, which forwards just the Messages API, always
   with the session's model, and stops working when the session ends. Needs Ollama 0.14 or
   later.
+- Local sessions and local chat are refused with rootless Podman and slirp4netns, where the
+  container would reach every program listening on the computer's localhost.
 - **Brine's chat on a local model** (beta, experimental): pick **Local (beta)** and a model
   for a new conversation. A warning says the answers are much worse than Claude's.
 - **Other runtimes (beta)**: give Settings → Local AI the address of LM Studio or

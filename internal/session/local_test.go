@@ -120,9 +120,62 @@ func TestLocalSessions(t *testing.T) {
 	}
 }
 
+// Where the proxy needs the host's whole loopback opened to the container,
+// nothing runs a local model.
+func TestLocalRefusedOnHostLoopback(t *testing.T) {
+	ctx := context.Background()
+	m, fb, _ := setup(t, 8)
+	c := LocalConfig{
+		URL: "http://10.0.2.2:7434/llm", Token: func(string) string { return "t" },
+		Prepare: func(_ context.Context, model string) (string, error) { return model, nil },
+	}
+	m.SetLocal(c)
+	x, _, err := m.Create(ctx, CreateRequest{Project: "api", CLI: CLILocal, Model: "qwen3:14b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fb.specs[x.ContainerName].HostLoopback {
+		t.Fatal("a local session got the host's loopback")
+	}
+	made := len(fb.specs)
+
+	c.HostLoopback = true
+	m.SetLocal(c)
+	if err := m.LocalReady(); !errors.Is(err, ErrLocalLoopback) {
+		t.Fatalf("ready: %v", err)
+	}
+	if _, _, err := m.Create(ctx, CreateRequest{Project: "api", CLI: CLILocal, Model: "qwen3:14b"}); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "slirp4netns") {
+		t.Fatalf("create: %v", err)
+	}
+	if len(fb.specs) != made {
+		t.Fatal("a container was created")
+	}
+	if _, err := m.ChatCLI(ctx, CLILocal); !errors.Is(err, ErrConflict) {
+		t.Fatalf("chat: %v", err)
+	}
+	if _, _, err := m.ChatLocal(ctx, "qwen3:14b"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("chat turn: %v", err)
+	}
+	if _, err := m.ChatSecrets(ctx, x, CLILocal); !errors.Is(err, ErrConflict) {
+		t.Fatalf("chat secrets: %v", err)
+	}
+	// A session from before: its token stops working, and it cannot start.
+	if _, err := m.LocalModel(ctx, x.ID); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("proxy: %v", err)
+	}
+	if _, err := m.Do(ctx, x.ID, Stop); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Do(ctx, x.ID, Start); err == nil {
+		t.Fatal("an old local session started")
+	}
+}
+
 func TestIsChatMachine(t *testing.T) {
 	ctx := context.Background()
 	m, _, _ := setup(t, 8)
+	m.SetLocal(LocalConfig{URL: "http://host.docker.internal:7434/llm", Token: func(string) string { return "t" },
+		Prepare: func(_ context.Context, model string) (string, error) { return model, nil }})
 	m.SetAgent(AgentConfig{MCPURL: "http://host.docker.internal:7434/mcp", Token: func(id string) string { return "a-" + id }})
 	x, err := m.BrineMachine(ctx)
 	if err != nil {

@@ -114,6 +114,11 @@ export function LocalModelChoice({
         <p className="sub c-red">{failed}</p>
       ) : !data ? (
         <div className="field h-9 animate-pulse opacity-60" />
+      ) : data.blocked === "loopback" ? (
+        <p className="sub">
+          Local models are blocked with rootless Podman and slirp4netns: the container would reach every program
+          listening on this computer&rsquo;s localhost. On Linux, Docker Engine does not need that.
+        </p>
       ) : !data.enabled ? (
         <p className="sub">
           Local sessions need Brine&rsquo;s endpoint for containers, which is off (<code>--mcp-listen off</code>).

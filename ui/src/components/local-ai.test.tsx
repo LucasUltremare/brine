@@ -118,6 +118,7 @@ describe("LocalModelChoice", () => {
   it("says when no model can be used", () => {
     expect(render({ enabled: true, context: 32768, models: [m("gemma3:4b", false)] })).toContain("No installed model");
     expect(render({ enabled: false, context: 32768, models: [] })).toContain("--mcp-listen off");
+    expect(render({ enabled: false, blocked: "loopback", context: 32768, models: [] })).toContain("slirp4netns");
     expect(render({ enabled: true, context: 32768, models: [], error: "connection refused" })).toContain(
       "connection refused",
     );
