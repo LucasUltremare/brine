@@ -297,6 +297,8 @@ export interface AgentInfo {
   mcp_url?: string;
   /** Where brine is on the computer running it. */
   program?: string;
+  /** The account Brine runs as, for SSH. */
+  ssh_user?: string;
   pending: number;
   default_push: Record<string, boolean>;
   /** Projects whose rule is not the default, by project id. */

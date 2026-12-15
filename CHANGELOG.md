@@ -5,6 +5,10 @@ version is listed as unreleased.
 
 ## Unreleased
 
+- **Settings → Brine agent** writes the SSH line for another computer with the account Brine
+  runs as and the address you opened Brine with (a Tailscale name or an IP), instead of
+  `you@server`. It keeps the placeholder on localhost and on a Cloudflare Tunnel, which SSH
+  cannot use.
 - The Windows installer (`get.ps1`) installs the published release instead of building Brine
   from source: no Go, Node or pnpm, and minutes faster. It installs only what is missing (git,
   curl, rootless Podman), waits for Ubuntu's automatic updates instead of failing, and fixes

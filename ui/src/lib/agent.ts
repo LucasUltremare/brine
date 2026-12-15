@@ -114,8 +114,21 @@ export const ACTION_LABEL: Record<string, string> = {
   undo: "Undo answer",
 };
 
+/**
+ * Where SSH reaches this Brine: its account at the address this page came
+ * from. Undefined when that address is this computer itself (a tunnel or
+ * localhost tells nothing about SSH).
+ */
+export function sshTarget(user: string | undefined, host: string, tunnel?: string): string | undefined {
+  host = host.replace(/^\[|\]$/g, "");
+  if (!user || !host || host === tunnel || /^(localhost|127\.[\d.]+|::1)$/i.test(host) || host.endsWith(".localhost")) {
+    return undefined;
+  }
+  return `${/^[\w.-]+$/.test(user) ? user : "you"}@${host}`;
+}
+
 /** The line that lets a CLI on another computer drive this Brine, over SSH. */
-export function mcpOverSSH(cli: "claude" | "codex" | "gemini", program = "brine"): string {
-  const run = `ssh you@server ${program} mcp stdio`;
+export function mcpOverSSH(cli: "claude" | "codex" | "gemini", program = "brine", target = "you@server"): string {
+  const run = `ssh ${target} ${program} mcp stdio`;
   return cli === "codex" ? `codex mcp add brine -- ${run}` : `${cli} mcp add --scope user brine ${run}`;
 }

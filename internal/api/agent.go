@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"os/user"
 	"strconv"
 
 	"github.com/LucasUltremare/brine/internal/orch"
@@ -36,7 +37,9 @@ type agentInfo struct {
 	MCPEnabled bool      `json:"mcp_enabled"`
 	MCPURL     string    `json:"mcp_url,omitempty"`
 	// Program is the path of this brine, for `brine mcp stdio` over SSH.
-	Program     string          `json:"program,omitempty"`
+	Program string `json:"program,omitempty"`
+	// SSHUser is the account Brine runs as: who SSH logs in as to reach it.
+	SSHUser     string          `json:"ssh_user,omitempty"`
 	Pending     int             `json:"pending"`
 	DefaultPush map[string]bool `json:"default_push"`
 	// Rules holds the projects whose rule is not the default.
@@ -48,7 +51,7 @@ func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	info := agentInfo{Mode: s.Orch.Gate.Mode(ctx), MCPEnabled: s.MCPURL != "", MCPURL: s.MCPURL, Program: program(),
+	info := agentInfo{Mode: s.Orch.Gate.Mode(ctx), MCPEnabled: s.MCPURL != "", MCPURL: s.MCPURL, Program: program(), SSHUser: sshUser(),
 		DefaultPush: map[string]bool{}, Rules: map[string]orch.ProjectRule{}}
 	if p, err := s.M.Store().Approvals(ctx, store.ApprovalPending, 100); err == nil {
 		info.Pending = len(p)
@@ -276,6 +279,15 @@ func program() string {
 		return "brine"
 	}
 	return p
+}
+
+// sshUser is the name of the account Brine runs as.
+func sshUser() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return u.Username
 }
 
 // mcpToken gives the external MCP token to the local CLI only.

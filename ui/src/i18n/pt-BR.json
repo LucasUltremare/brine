@@ -91,7 +91,6 @@
   "Connects every one of the three that is installed there.": "Conecta todas as três que estiverem instaladas lá.",
   "On another computer": "Em outro computador",
   "CLI": "CLI",
-  "Change {0} to how you reach that computer with SSH. It needs an SSH key, since there is nobody to type a password. There is no token to copy.": "Troque {0} pelo endereço que você usa para acessar aquele computador por SSH. Precisa de uma chave SSH, já que não há ninguém para digitar a senha. Não há token para copiar.",
   "Allowed projects": "Projetos permitidos",
   "May Brine start sessions in {0}": "O Brine pode iniciar sessões em {0}",
   "Sessions Brine may run at once in {0}": "Quantas sessões o Brine pode rodar ao mesmo tempo em {0}",
@@ -422,7 +421,6 @@
   "Discard task": "Descartar tarefa",
   "Task publishing": "Publicação da tarefa",
   "Undo answer": "Desfazer resposta",
-  "ssh you@server {0} mcp stdio": "ssh you@server {0} mcp stdio",
   "Brine didn't answer in time. Is it still running? Try `brine doctor` on that computer.": "O Brine não respondeu a tempo. Ele ainda está rodando? Tente `brine doctor` naquele computador.",
   "Can't reach Brine. Check that it is running and this device is still connected.": "Não foi possível falar com o Brine. Veja se ele está rodando e se este dispositivo ainda está conectado.",
   "under a minute": "menos de um minuto",
@@ -1031,5 +1029,9 @@
   "Set up Brine, step {0} of {1}: {2}": "Configurar o Brine, etapa {0} de {1}: {2}",
   "Back": "Voltar",
   "Skip setup": "Pular configuração",
-  "Step {0} of {1} · {2} · everything here can be changed later in Settings": "Etapa {0} de {1} · {2} · tudo aqui pode ser mudado depois em Configurações"
+  "Step {0} of {1} · {2} · everything here can be changed later in Settings": "Etapa {0} de {1} · {2} · tudo aqui pode ser mudado depois em Configurações",
+  "It needs an SSH key, since there is nobody to type a password. There is no token to copy.": "Precisa de uma chave SSH, porque não há ninguém para digitar uma senha. Não há token para copiar.",
+  "It uses the address you opened Brine with. If SSH reaches this computer another way, change {0}.": "Usa o endereço pelo qual você abriu o Brine. Se o SSH chega a este computador por outro caminho, troque {0}.",
+  "Change {0} to how you reach this computer with SSH.": "Troque {0} pelo jeito como você chega a este computador por SSH.",
+  "ssh {0} {1} mcp stdio": "ssh {0} {1} mcp stdio"
 }

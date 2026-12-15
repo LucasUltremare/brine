@@ -1,7 +1,7 @@
 import { cn } from "../brand";
 import { copyText } from "../lib/clipboard";
 import { useCallback, useEffect, useState } from "react";
-import { ACTION_LABEL, mcpOverSSH, useAgentInfo, usePendingApprovals } from "../lib/agent";
+import { ACTION_LABEL, mcpOverSSH, sshTarget, useAgentInfo, usePendingApprovals } from "../lib/agent";
 import { ACCESS, brineRunning, ruleFor, ruleSummary, stepLimit } from "../lib/agent-rules";
 import { api, type AgentInfo, type Approval, type AuditEntry, type Autonomy, type ProjectRule } from "../lib/api";
 import { dock } from "../lib/brine-dock";
@@ -75,6 +75,15 @@ export function AgentPanel({ onError }: { onError: (m: string) => void }) {
   const { projects } = useFeed();
   const [busy, setBusy] = useState(false);
   const [cli, setCLI] = useState<(typeof REMOTE)[number]["id"]>("claude");
+  // A Cloudflare Tunnel carries HTTPS only: its name is no way in for SSH.
+  const [tunnel, setTunnel] = useState<string>();
+  useEffect(() => {
+    api
+      .network()
+      .then((n) => setTunnel(n.cloudflare.hostname))
+      .catch(() => undefined);
+  }, []);
+  const target = sshTarget(info?.ssh_user, location.hostname, tunnel);
   const ask = useAskBrine();
 
   const setMode = (m: Autonomy) => {
@@ -205,10 +214,19 @@ export function AgentPanel({ onError }: { onError: (m: string) => void }) {
               </button>
             ))}
           </div>
-          <Command text={mcpOverSSH(cli, info?.program)} />
+          <Command text={mcpOverSSH(cli, info?.program, target)} />
           <p className="sub mt-1.5 text-[12px]">
-            Change <code>you@server</code> to how you reach that computer with SSH. It needs an SSH key, since there is
-            nobody to type a password. There is no token to copy.
+            {target ? (
+              <>
+                It uses the address you opened Brine with. If SSH reaches this computer another way, change{" "}
+                <code>{target}</code>.
+              </>
+            ) : (
+              <>
+                Change <code>you@server</code> to how you reach this computer with SSH.
+              </>
+            )}{" "}
+            It needs an SSH key, since there is nobody to type a password. There is no token to copy.
           </p>
         </div>
       </section>

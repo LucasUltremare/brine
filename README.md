@@ -125,7 +125,8 @@ go run ./cmd/brine mcp add                            # let your own Claude Code
 `brine mcp add` registers `brine mcp stdio` with the CLIs installed on this computer. That
 command speaks MCP on stdin and stdout and gets the token from the daemon, so there is none to
 copy. From another computer, run it over SSH: `claude mcp add --scope user brine ssh you@server
-/path/to/brine mcp stdio` (**Settings → Brine agent** shows the line with the right path).
+/path/to/brine mcp stdio` (**Settings → Brine agent** shows the line ready to copy: the right path, and the account and
+address you opened Brine with).
 
 The MCP endpoint listens on `127.0.0.1:7434` (`--mcp-listen`, `off` disables). The Brine
 agent's container reaches it at `host.docker.internal` (Docker, Colima, OrbStack) or
