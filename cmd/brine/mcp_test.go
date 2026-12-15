@@ -30,11 +30,8 @@ func TestMCPStdio(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-		switch m.Method {
-		case "slow":
-			<-slow
-		case "fast": // answers while the slow one still waits
-			defer close(slow)
+		if m.Method == "slow" {
+			<-slow // until the fast one is out
 		}
 		fmt.Fprintf(w, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%q}\n", m.ID, m.Method)
 	}))
@@ -50,7 +47,13 @@ func TestMCPStdio(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":"b","method":"fast"}` + "\n"
 	var out bytes.Buffer
-	if err := mcpStdio(strings.NewReader(in), &out, access); err != nil {
+	w := writerFunc(func(p []byte) (int, error) {
+		if bytes.Contains(p, []byte(`"fast"`)) {
+			defer close(slow)
+		}
+		return out.Write(p)
+	})
+	if err := mcpStdio(strings.NewReader(in), w, access); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -68,6 +71,10 @@ func TestMCPStdio(t *testing.T) {
 		t.Fatalf("daemon down: %q", s)
 	}
 }
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 func TestMCPAdd(t *testing.T) {
 	var ran []string
