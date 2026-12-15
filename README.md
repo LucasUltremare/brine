@@ -106,7 +106,7 @@ pinned. Connect them in **Settings → Accounts**:
 Brine's own chat uses Claude Code, Codex or Gemini CLI, or (beta, experimental) Claude Code with
 a local model.
 
-**Local AI (beta).** Settings → Local AI manages models in [Ollama](https://ollama.com)
+**Local AI (beta)** ([design notes](docs/local-ai.md)). Settings → Local AI manages models in [Ollama](https://ollama.com)
 on this computer. A session with the **Local (beta)** agent runs Claude Code with one of
 those models instead of Claude (`brine session new --cli local --model qwen3:14b`). Only
 installed models that can call tools are offered, every local session gets a 32k-token
@@ -201,6 +201,9 @@ internal/orch      MCP server, autonomy modes and approvals, audit log, publish 
 internal/chat      Brine's chat: one headless run of the official CLI per turn, its stream turned into messages
 internal/accounts  CLI and GitHub sign-ins (vault, mounted sign-in folders)
 internal/saltbe    the optional Saltbe account (OpenID Connect client)
+internal/hwinfo    this computer's CPU, memory and GPUs, for local AI (beta)
+internal/localai   local AI (beta): Ollama models, downloads, recommendations and fit estimates
+internal/llmproxy  the /llm/ proxy between local sessions and the model server
 internal/store     SQLite state (pure Go driver)
 internal/api       control API (Unix socket, owner-only) and the web API: auth, terminal and event WebSockets
 internal/term      PTY bridge between a WebSocket and `exec -it … tmux attach`, with flow control

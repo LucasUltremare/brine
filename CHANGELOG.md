@@ -15,6 +15,21 @@ version is listed as unreleased.
   with an Install button. Typing any model name shows the same estimate before downloading.
   The estimate counts the weights and a 32K context, read from the model's registry; on a
   Mac only the share of memory macOS gives the GPU counts.
+- Local AI (beta) knows this computer: the estimates use the real hardware (CPU, memory,
+  GPUs and how Ollama would run them), the hardware card shows what Brine found, with its
+  warnings and a **Detect again** button, and `brine doctor` has a Local AI section.
+- **Local (beta) sessions**, experimental: Claude Code with a model from Ollama instead of
+  Claude. Pick an installed model in the new-session dialog (only models that can call
+  tools are offered) or run `brine session new --cli local --model qwen3:14b`. Every local
+  session gets a 32K context. The session never sees Ollama: it talks to Brine's `/llm/`
+  proxy with a token for that session only, which forwards just the Messages API, always
+  with the session's model, and stops working when the session ends. Needs Ollama 0.14 or
+  later.
+- **Brine's chat on a local model** (beta, experimental): pick **Local (beta)** and a model
+  for a new conversation. A warning says the answers are much worse than Claude's.
+- **Other runtimes (beta)**: give Settings → Local AI the address of LM Studio or
+  llama.cpp's `llama-server` to see its models. List only; sessions and the chat use
+  Ollama.
 
 ## 0.3.4 (2026-12-15)
 
