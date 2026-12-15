@@ -565,6 +565,48 @@ body {
     color: var(--t3);
     background: rgb(var(--ink) / 0.08);
   }
+  /* how well a local model fits this computer */
+  .chip.fit-good {
+    color: var(--green);
+    background: rgb(74 212 160 / 0.1);
+    border-color: rgb(74 212 160 / 0.25);
+  }
+  .chip.fit-tight {
+    color: var(--wait);
+    background: rgb(255 148 74 / 0.1);
+    border-color: rgb(255 148 74 / 0.3);
+  }
+  .chip.fit-no {
+    color: var(--danger);
+    background: rgb(248 113 113 / 0.1);
+    border-color: rgb(248 113 113 / 0.3);
+  }
+  .tag.beta {
+    color: var(--w-300);
+    background: rgb(var(--ink) / 0.06);
+    border: 1px solid rgb(var(--ink) / 0.12);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  /* a download's progress; .wait while its size is unknown */
+  .progress {
+    position: relative;
+    height: 4px;
+    margin-top: 6px;
+    border-radius: 2px;
+    background: rgb(var(--ink) / 0.1);
+    overflow: hidden;
+  }
+  .progress i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 2px;
+    background: var(--w-400);
+    transition: width var(--dur-slow) var(--ease-out);
+  }
+  .progress.wait i {
+    opacity: 0.35;
+  }
   .pill {
     display: inline-flex;
     align-items: center;

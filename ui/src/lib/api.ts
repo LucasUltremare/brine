@@ -11,6 +11,7 @@ import type {
   NewMemory,
   Written,
 } from "./memory";
+import type { FitView, LocalAIStatus, LocalCatalog, ModelPull } from "./local-ai";
 import type { Diff, NewTask, Task } from "./tasks";
 
 export class ApiError extends Error {
@@ -380,6 +381,8 @@ export interface Digest {
 }
 
 const id = encodeURIComponent;
+/** A model name in a path: "hf.co/user/repo:tag" keeps its slashes. */
+const modelPath = (name: string) => name.split("/").map(id).join("/");
 
 export const api = {
   check: () => call<Identity>("GET", "/api/v1/auth/check"),
@@ -509,6 +512,15 @@ export const api = {
   setMemory: (memory: MemorySettingsPatch) => call<Settings>("PATCH", "/api/v1/settings", { memory }),
   setWatch: (watch: Partial<WatchSettings>) => call<Settings>("PATCH", "/api/v1/settings", { watch }),
   watch: () => call<WatchStatus>("GET", "/api/v1/watch"),
+  localAI: () => call<LocalAIStatus>("GET", "/api/v1/local-ai"),
+  pullLocalModel: (name: string) => call<ModelPull>("POST", "/api/v1/local-ai/models", { name }),
+  removeLocalModel: (name: string) => call<void>("DELETE", `/api/v1/local-ai/models/${modelPath(name)}`),
+  localPulls: () => call<ModelPull[]>("GET", "/api/v1/local-ai/pulls"),
+  /** Stops a waiting or running download, or clears a finished one. */
+  cancelLocalPull: (name: string) => call<ModelPull>("DELETE", `/api/v1/local-ai/pulls/${modelPath(name)}`),
+  localCatalog: () => call<LocalCatalog>("GET", "/api/v1/local-ai/catalog"),
+  localFit: (name: string) => call<FitView>("POST", "/api/v1/local-ai/fit", { name }, 45_000),
+  setLocalAI: (url: string) => call<{ url: string }>("PATCH", "/api/v1/local-ai/settings", { url }),
   checkWatch: () => call<{ updates: RepoUpdate[]; status: WatchStatus }>("POST", "/api/v1/watch/check"),
   pushKey: () => call<{ key: string; available: boolean }>("GET", "/api/v1/push/key"),
   pushSubscribe: (sub: PushKeys, mutes: string[]) => call<void>("POST", "/api/v1/push/subscribe", { ...sub, mutes }),

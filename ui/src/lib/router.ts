@@ -34,6 +34,7 @@ export type SettingsTab =
   | "agent"
   | "devices"
   | "memory"
+  | "local-ai"
   | "notifications"
   | "network"
   | "storage"
@@ -45,6 +46,7 @@ export const SETTINGS_TABS: SettingsTab[] = [
   "agent",
   "devices",
   "memory",
+  "local-ai",
   "notifications",
   "network",
   "storage",

@@ -1,0 +1,80 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { CatalogModel, LocalCatalog, ModelPull } from "../lib/local-ai";
+
+vi.stubGlobal("window", { addEventListener: () => {} });
+const { HardwareCard, RecommendedCard } = await import("./local-ai");
+
+const GB = 1024 ** 3;
+const model = (
+  name: string,
+  verdict: CatalogModel["fit"]["verdict"],
+  extra: Partial<CatalogModel> = {},
+): CatalogModel => ({
+  name,
+  title: name.toUpperCase(),
+  kind: "coding",
+  installed: false,
+  facts: { size_bytes: 9 * GB, params: "14.8B", quant: "Q4_K_M", tools: true },
+  fit: {
+    verdict,
+    why: verdict === "good" ? "gpu" : verdict === "tight" ? "split" : "too_big",
+    need_bytes: 15 * GB,
+    context: 32768,
+  },
+  ...extra,
+});
+const catalog = (over: Partial<LocalCatalog> = {}): LocalCatalog => ({
+  machine: {
+    backend: "metal",
+    gpu: "Apple M3 Pro",
+    ram_total_bytes: 36 * GB,
+    ram_available_bytes: 20 * GB,
+    vram_total_bytes: 36 * GB,
+    vram_free_bytes: 0,
+    gpu_budget_bytes: 24 * GB,
+  },
+  context: 32768,
+  checked: "2026-12-15",
+  models: [model("a:1", "no"), model("b:1", "good", { installed: true }), model("c:1", "tight"), model("d:1", "good")],
+  ...over,
+});
+
+describe("HardwareCard", () => {
+  it("shows the GPU's share of a Mac's memory", () => {
+    const html = renderToStaticMarkup(<HardwareCard catalog={catalog()} />);
+    expect(html).toContain("Apple GPU (Metal)");
+    expect(html).toContain("Apple M3 Pro");
+    expect(html).toContain(">24 GB<");
+    expect(html).toContain(">36 GB<");
+    expect(html).toContain("The share of memory macOS lets the GPU use");
+  });
+  it("says when the hardware is not known", () => {
+    const html = renderToStaticMarkup(
+      <HardwareCard catalog={catalog({ machine: null, machine_error: "no detector" })} />,
+    );
+    expect(html).toContain("could not read");
+    expect(html).toContain("no detector");
+  });
+});
+
+describe("RecommendedCard", () => {
+  it("lists what runs well first, with badges and install buttons", () => {
+    const pulls: ModelPull[] = [
+      { name: "c:1", state: "pulling", completed: 1, total: 2, started_at: "", updated_at: "" },
+    ];
+    const html = renderToStaticMarkup(
+      <RecommendedCard catalog={catalog()} pulls={pulls} canInstall onInstall={() => {}} />,
+    );
+    const order = ["B:1", "D:1", "C:1", "A:1"].map((t) => html.indexOf(`>${t}<`));
+    expect(order).toEqual([...order].sort((x, y) => x - y));
+    expect(html).toContain("Runs well");
+    expect(html).toContain("At the limit");
+    expect(html).toContain("Doesn&#x27;t fit");
+    expect(html).toContain("Installed"); // b:1
+    expect(html).toContain("Downloading"); // c:1
+    expect(html).toContain('aria-label="Install d:1"');
+    // What does not fit cannot be installed from the list.
+    expect(html).toMatch(/disabled=""[^>]*aria-label="Install a:1"/);
+  });
+});

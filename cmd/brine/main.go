@@ -36,6 +36,7 @@ import (
 	"github.com/LucasUltremare/brine/internal/events"
 	"github.com/LucasUltremare/brine/internal/gitx"
 	"github.com/LucasUltremare/brine/internal/hwinfo"
+	"github.com/LucasUltremare/brine/internal/localai"
 	"github.com/LucasUltremare/brine/internal/memory"
 	"github.com/LucasUltremare/brine/internal/netx"
 	"github.com/LucasUltremare/brine/internal/notify"
@@ -483,7 +484,9 @@ func up(args []string) error {
 		// this is the host's hardware.
 		Hardware: hwinfo.New(),
 		Memory:   mem,
-		Watch:    repoWatch}
+		Watch:    repoWatch,
+		// Local AI (beta): Ollama on this computer, called only when asked.
+		LocalAI: &localai.Service{St: st, Log: log, Publish: func(typ string, d any) { hub.Publish(typ, d) }}}
 	updater := &update.Service{Version: version, Commit: commit, Src: update.SourceDir(), Exe: exe,
 		Runtime: info.Backend, LogFile: filepath.Join(data, "update.log"), Log: log,
 		Publish: func(typ string, d any) { hub.Publish(typ, d) },

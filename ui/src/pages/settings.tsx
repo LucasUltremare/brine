@@ -45,6 +45,7 @@ import { FORGET_ALL_NOTE, forgetProjectNote, MemorySettingsView } from "../compo
 import { MenuButton } from "../components/menu";
 import { Icon, type IconName } from "../components/icons";
 import { LanguagePicker } from "../components/language";
+import { LocalAIPanel } from "../components/local-ai";
 import { AppShell, PageTitle } from "../components/shell";
 import { Switch } from "../components/status";
 
@@ -64,6 +65,11 @@ const TABS: Record<SettingsTab, { label: string; icon: IconName; lead: string }>
     label: "Memory",
     icon: "memory",
     lead: "Short notes about what your sessions decided and fixed, kept per project in one file on this computer.",
+  },
+  "local-ai": {
+    label: "Local AI (beta)",
+    icon: "spark",
+    lead: "Experimental. Download open models and run them on this computer with Ollama, for free and without sending your code anywhere.",
   },
   notifications: {
     label: "Notifications",
@@ -147,6 +153,8 @@ export function SettingsPage({
               <DevicesTab onError={onError} />
             ) : tab === "memory" ? (
               <MemoryTab onError={onError} />
+            ) : tab === "local-ai" ? (
+              <LocalAIPanel onError={onError} />
             ) : tab === "notifications" ? (
               <NotificationsTab onError={onError} />
             ) : tab === "network" ? (
