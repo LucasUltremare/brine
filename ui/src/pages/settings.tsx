@@ -134,7 +134,7 @@ export function SettingsPage({
           ))}
         </nav>
         <div className="min-w-0 flex-1 lg:overflow-auto lg:px-7 lg:pt-5 lg:pb-10">
-          <div className="flex max-w-[820px] flex-col gap-3.5">
+          <div key={tab} className="view-in flex max-w-[820px] flex-col gap-3.5">
             <header className="mb-1">
               <h2 className="h1">{TABS[tab].label}</h2>
               <p className="sub mt-1 text-[12.5px]">{TABS[tab].lead}</p>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { api, type TrashSettings, type Usage } from "../lib/api";
 import { useFeed } from "../lib/feed";
 import { navigate, type Route } from "../lib/router";
@@ -74,7 +74,7 @@ export function TrashPage({ route, onError }: { route: Route; onError: (m: strin
         ) : null
       }
     >
-      <div className="mx-auto max-w-3xl">
+      <div className="view-in mx-auto max-w-3xl">
         <p className="sub mb-4 text-[12.5px]">
           {settings?.enabled === false
             ? "The trash is off: deleted sessions go away at once. Turn it on in Settings → Storage."
@@ -95,7 +95,7 @@ export function TrashPage({ route, onError }: { route: Route; onError: (m: strin
           ) : null}
         </p>
         {items === null ? (
-          <div className="card h-40 animate-pulse opacity-60" />
+          <div className="card skeleton h-40" />
         ) : items.length === 0 ? (
           <section className="mt-16 text-center">
             <div className="tile mx-auto">
@@ -106,8 +106,12 @@ export function TrashPage({ route, onError }: { route: Route; onError: (m: strin
           </section>
         ) : (
           <ul className="card divide">
-            {items.map((s) => (
-              <li key={s.id} className="flex flex-wrap items-center gap-3 px-4 py-3 sm:flex-nowrap">
+            {items.map((s, i) => (
+              <li
+                key={s.id}
+                className="list-item-in flex flex-wrap items-center gap-3 px-4 py-3 sm:flex-nowrap"
+                style={{ "--i": i } as CSSProperties}
+              >
                 <CliCube cli={s.cli} status="stopped" size={28} />
                 <div className="min-w-0 flex-1">
                   <p className="trunc text-[13.5px] font-medium text-[var(--t1)]">{s.name}</p>

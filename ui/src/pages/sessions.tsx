@@ -163,6 +163,7 @@ export function SessionsPage({ route, view, onError }: { route: Route; view: Vie
 
   const title = viewTitle(view, folders);
   const viewed = view.kind === "project" ? projects.find((p) => p.name === view.name) : undefined;
+  const viewKey = `${view.kind}:${view.kind === "folder" ? view.id : view.kind === "project" ? view.name : ""}`;
   const summary = loaded
     ? `${plural(inView.length, "session")} · ${running} live${waiting ? ` · ${waiting} waiting for you` : ""}`
     : t("loading…");
@@ -201,7 +202,7 @@ export function SessionsPage({ route, view, onError }: { route: Route; view: Vie
       ) : projects.length === 0 ? (
         <NoProjects onGitHub={github && !readOnly ? () => setCreating(true) : undefined} />
       ) : (
-        <>
+        <div key={viewKey} className="view-in">
           {viewed && viewed.name !== AGENT_PROJECT ? (
             <div className="mb-3">
               <ProjectUpdate key={viewed.id} project={viewed} />
@@ -249,7 +250,7 @@ export function SessionsPage({ route, view, onError }: { route: Route; view: Vie
                 ) : null}
                 <ul className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))]">
                   {g.list.map((s, i) => (
-                    <li key={s.id} className="card-in min-w-0" style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}>
+                    <li key={s.id} className="card-in min-w-0" style={{ "--i": i } as CSSProperties}>
                       <SessionCard
                         session={s}
                         disk={usage?.sessions[s.id]}
@@ -277,7 +278,7 @@ export function SessionsPage({ route, view, onError }: { route: Route; view: Vie
               </section>
             ))
           )}
-        </>
+        </div>
       )}
 
       {creating ? (
@@ -500,7 +501,7 @@ function CardStatus({
   if (phase === "waiting") return <AskBar session={s} onError={onError} />;
   if (phase === "working" && act)
     return (
-      <div className="act">
+      <div className="act working">
         <span className="trunc" title={`${act.verb} ${act.detail}`}>
           <b>{act.verb}</b> {act.detail}
         </span>
@@ -618,7 +619,7 @@ function SkeletonList() {
   return (
     <ul className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))]" aria-hidden>
       {[0, 1, 2].map((i) => (
-        <li key={i} className="card h-40 animate-pulse opacity-60" />
+        <li key={i} className="card skeleton h-40" />
       ))}
     </ul>
   );

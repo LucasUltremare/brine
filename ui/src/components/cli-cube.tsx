@@ -38,5 +38,5 @@ export function CliCube({
 }
 
 export function BrineCube({ size = 26, className }: { size?: number; className?: string }) {
-  return <Cube color={BRINE_CUBE} size={size} className={className} title="Brine" />;
+  return <Cube color={BRINE_CUBE} size={size} className={cn("brine-logo", className)} title="Brine" />;
 }
