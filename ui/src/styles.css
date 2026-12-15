@@ -565,6 +565,32 @@ body {
     color: var(--t3);
     background: rgb(var(--ink) / 0.08);
   }
+  .tag.beta {
+    color: var(--w-300);
+    background: rgb(var(--ink) / 0.06);
+    border: 1px solid rgb(var(--ink) / 0.12);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  /* a download's progress; .wait while its size is unknown */
+  .progress {
+    position: relative;
+    height: 4px;
+    margin-top: 6px;
+    border-radius: 2px;
+    background: rgb(var(--ink) / 0.1);
+    overflow: hidden;
+  }
+  .progress i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 2px;
+    background: var(--w-400);
+    transition: width var(--dur-slow) var(--ease-out);
+  }
+  .progress.wait i {
+    opacity: 0.35;
+  }
   .pill {
     display: inline-flex;
     align-items: center;

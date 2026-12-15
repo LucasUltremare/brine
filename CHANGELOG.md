@@ -3,6 +3,14 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- **Settings → Local AI (beta)**, experimental: install any Ollama model by name (such as
+  `qwen3:14b`) with a progress bar, one download at a time and cancellable, see and remove
+  the installed ones. Ollama runs on this computer, outside the containers; when it is
+  missing the tab says how to install it. Brine calls it only while you use the tab. Every
+  change is in the audit log.
+
 ## 0.3.4 (2026-12-15)
 
 - Subtle motion: pages, lists and the chat fade and slide in. Off when the system asks for
