@@ -16,6 +16,7 @@ import {
   verdictLabel,
   type CatalogModel,
   type FitView,
+  type HardwareReport,
   type LocalAIStatus,
   type LocalCatalog,
   type LocalModel,
@@ -41,6 +42,7 @@ export function LocalAIPanel({ onError }: { onError: (m: string) => void }) {
   const [pulls, setPulls] = useState<ModelPull[]>([]);
   const [removing, setRemoving] = useState<LocalModel | null>(null);
   const [catalog, setCatalog] = useState<LocalCatalog | null>(null);
+  const [hardware, setHardware] = useState<HardwareReport | null>(null);
   const readOnly = useReadOnly();
 
   const load = useCallback(
@@ -62,10 +64,20 @@ export function LocalAIPanel({ onError }: { onError: (m: string) => void }) {
         .catch((e: Error) => onError(e.message)),
     [onError],
   );
+  // The raw detection only adds warnings to the card, so a failure is quiet.
+  const loadHardware = useCallback(
+    (refresh = false) =>
+      api
+        .localHardware(refresh)
+        .then(setHardware)
+        .catch(() => setHardware(null)),
+    [],
+  );
   const reload = useCallback(() => {
     load();
     loadCatalog();
-  }, [load, loadCatalog]);
+    void loadHardware();
+  }, [load, loadCatalog, loadHardware]);
   useEffect(() => reload(), [reload]);
   useFeedEvent(
     "localai.pull",
@@ -103,7 +115,7 @@ export function LocalAIPanel({ onError }: { onError: (m: string) => void }) {
         </span>
       </div>
       <RuntimeCard status={status} readOnly={readOnly} onError={onError} onChanged={reload} />
-      <HardwareCard catalog={catalog} />
+      <HardwareCard catalog={catalog} hardware={hardware} onDetect={() => void loadHardware(true).then(loadCatalog)} />
       {status.reachable ? (
         <>
           <InstallCard pulls={pulls} readOnly={readOnly} onError={onError} onPulls={setPulls} onInstall={install} />
@@ -452,7 +464,39 @@ const KIND_LABEL: Record<ModelKind, string> = {
   reasoning: "Reasoning",
 };
 
-export function HardwareCard({ catalog }: { catalog: LocalCatalog | null }) {
+/** The hardware detection's warnings, and a way to detect again. */
+function HardwareNotes({ hardware, onDetect }: { hardware?: HardwareReport | null; onDetect?: () => void }) {
+  const warnings = hardware?.warnings ?? [];
+  return (
+    <>
+      {hardware?.in_container ? (
+        <p className="sub mt-2 text-[11.5px]">Brine runs inside a container, so this may not be the whole computer.</p>
+      ) : null}
+      {warnings.length > 0 ? (
+        <ul className="sub mt-2 list-disc pl-4 text-[11.5px]" aria-label="Hardware notes">
+          {warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      ) : null}
+      {onDetect ? (
+        <button type="button" className="btn sm ghost mt-2" onClick={onDetect}>
+          Detect again
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+export function HardwareCard({
+  catalog,
+  hardware,
+  onDetect,
+}: {
+  catalog: LocalCatalog | null;
+  hardware?: HardwareReport | null;
+  onDetect?: () => void;
+}) {
   if (!catalog) return <div className="card h-24 animate-pulse opacity-60" />;
   const m: Machine | null = catalog.machine;
   if (!m)
@@ -463,6 +507,7 @@ export function HardwareCard({ catalog }: { catalog: LocalCatalog | null }) {
           Brine could not read this computer&rsquo;s hardware, so it cannot say which models fit.
           {catalog.machine_error ? ` (${catalog.machine_error})` : null}
         </p>
+        <HardwareNotes hardware={hardware} onDetect={onDetect} />
       </section>
     );
   const gpu = m.backend === "cuda" || m.backend === "rocm" || m.backend === "metal";
@@ -496,6 +541,7 @@ export function HardwareCard({ catalog }: { catalog: LocalCatalog | null }) {
           </div>
         ))}
       </div>
+      <HardwareNotes hardware={hardware} onDetect={onDetect} />
     </section>
   );
 }

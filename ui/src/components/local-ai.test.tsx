@@ -49,6 +49,20 @@ describe("HardwareCard", () => {
     expect(html).toContain(">36 GB<");
     expect(html).toContain("The share of memory macOS lets the GPU use");
   });
+  it("shows the detection's warnings and a way to detect again", () => {
+    const hardware = {
+      os: "linux",
+      arch: "amd64",
+      in_container: true,
+      backend: "cpu",
+      warnings: ["AMD GPU found but the ROCm kernel driver (/dev/kfd) is not available"],
+      detected_at: "",
+    };
+    const html = renderToStaticMarkup(<HardwareCard catalog={catalog()} hardware={hardware} onDetect={() => {}} />);
+    expect(html).toContain("/dev/kfd");
+    expect(html).toContain("inside a container");
+    expect(html).toContain("Detect again");
+  });
   it("says when the hardware is not known", () => {
     const html = renderToStaticMarkup(
       <HardwareCard catalog={catalog({ machine: null, machine_error: "no detector" })} />,

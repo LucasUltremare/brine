@@ -469,6 +469,7 @@ func up(args []string) error {
 			log.Warn("the Saltbe account stays off", "err", err)
 		}
 	}
+	hw := hwinfo.New()
 	apiSrv := &api.Server{M: m, Hub: hub, Info: info, Version: version, Image: *image, Listen: *listen, Log: log,
 		Auth: auth, VaultWhere: vlt.Where, DataDir: data, Accounts: accts,
 		Orch: orchestrator, Tokens: tokens, MCPURL: mcpURL, Push: push,
@@ -482,11 +483,12 @@ func up(args []string) error {
 		Tasks:  scheduler,
 		// Brine runs on the host even when sessions run in Podman, so
 		// this is the host's hardware.
-		Hardware: hwinfo.New(),
+		Hardware: hw,
 		Memory:   mem,
 		Watch:    repoWatch,
 		// Local AI (beta): Ollama on this computer, called only when asked.
-		LocalAI: &localai.Service{St: st, Log: log, Publish: func(typ string, d any) { hub.Publish(typ, d) }}}
+		LocalAI: &localai.Service{St: st, Log: log, Publish: func(typ string, d any) { hub.Publish(typ, d) },
+			Machine: func(ctx context.Context) (localai.Machine, error) { return localAIMachine(hw.Get(ctx, false)), nil }}}
 	updater := &update.Service{Version: version, Commit: commit, Src: update.SourceDir(), Exe: exe,
 		Runtime: info.Backend, LogFile: filepath.Join(data, "update.log"), Log: log,
 		Publish: func(typ string, d any) { hub.Publish(typ, d) },

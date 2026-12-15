@@ -1103,5 +1103,8 @@
   "NVIDIA GPU (CUDA)": "GPU NVIDIA (CUDA)",
   "AMD GPU (ROCm)": "GPU AMD (ROCm)",
   "Apple GPU (Metal)": "GPU Apple (Metal)",
-  "Processor only": "Só o processador"
+  "Processor only": "Só o processador",
+  "Brine runs inside a container, so this may not be the whole computer.": "O Brine roda dentro de um container, então isto pode não ser o computador inteiro.",
+  "Hardware notes": "Observações sobre o hardware",
+  "Detect again": "Detectar de novo"
 }

@@ -115,6 +115,16 @@ export interface Machine {
   gpu_budget_bytes: number;
 }
 
+/** GET /api/v1/local-ai/hardware (hwinfo.Report): the raw detection. */
+export interface HardwareReport {
+  os: string;
+  arch: string;
+  in_container: boolean;
+  backend: string;
+  warnings: string[];
+  detected_at: string;
+}
+
 /** What Brine knows about a model before downloading it (localai.Facts). */
 export interface ModelFacts {
   size_bytes: number;
