@@ -160,7 +160,7 @@ From another computer, use Brine's HTTPS address (Tailscale with HTTPS, or a Clo
 Tunnel; **Settings → Brine agent** shows the line ready to copy, and so does `brine mcp`):
 
 ```sh
-claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine https://ADDRESS/mcp
+claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine https://ADDRESS/mcp; claude mcp login brine
 codex mcp add brine --url https://ADDRESS/mcp
 gemini mcp add --scope user --transport http brine https://ADDRESS/mcp   # then /mcp auth brine in Gemini CLI
 ```

@@ -45,12 +45,12 @@ const geminiPrivate = `node -e "const p=require('path').join(require('os').homed
 
 // remoteLine is what to run on another computer to connect a CLI to the
 // Brine at base. Claude Code refuses a name it already has, so its line
-// removes the old one first; the others replace it.
+// removes the old one first; the others replace it. It signs in too.
 func remoteLine(cli, base string, private bool) string {
 	u := strings.TrimRight(base, "/") + "/mcp"
 	switch cli {
 	case "claude":
-		return "claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine " + u
+		return "claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine " + u + "; claude mcp login brine"
 	case "codex":
 		return "codex mcp add brine --url " + u
 	case "gemini":

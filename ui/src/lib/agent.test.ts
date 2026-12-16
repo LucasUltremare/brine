@@ -34,7 +34,7 @@ describe("the line for each CLI", () => {
 
   it("matches each CLI's own commands", () => {
     expect(remoteLine("claude", base)).toBe(
-      "claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine https://brine.example.com/mcp",
+      "claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine https://brine.example.com/mcp; claude mcp login brine",
     );
     expect(remoteLine("codex", base)).toBe("codex mcp add brine --url https://brine.example.com/mcp");
     expect(remoteLine("gemini", base)).toBe(

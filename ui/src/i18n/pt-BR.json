@@ -103,7 +103,7 @@
   "Number shown on that computer": "Número mostrado naquele computador",
   "{0} is connected.": "{0} está conectado.",
   "{0} was denied.": "{0} foi recusado.",
-  "Then start Claude Code, run /mcp and sign in to brine.": "Depois abra o Claude Code, rode /mcp e entre no brine.",
+  "It opens the browser to sign in. With an older Claude Code, start it, run /mcp and sign in to brine.": "Ela abre o navegador para entrar. Com um Claude Code mais antigo, abra-o, rode /mcp e entre no brine.",
   "Codex signs in right away.": "O Codex já faz o login na hora.",
   "The part after && turns on oauth.allowPrivateNetwork for brine in Gemini CLI's settings: it refuses to sign in to Tailscale's private addresses without it.": "A parte depois de && liga o oauth.allowPrivateNetwork do brine nos ajustes do Gemini CLI: sem isso ele se recusa a fazer login em endereços privados do Tailscale.",
   "Then start Gemini CLI and run /mcp auth brine.": "Depois abra o Gemini CLI e rode /mcp auth brine.",

@@ -11,7 +11,7 @@ import (
 func TestRemoteLine(t *testing.T) {
 	const b = "https://brine.example.com/"
 	for cli, want := range map[string]string{
-		"claude": "claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine https://brine.example.com/mcp",
+		"claude": "claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine https://brine.example.com/mcp; claude mcp login brine",
 		"codex":  "codex mcp add brine --url https://brine.example.com/mcp",
 		"gemini": "gemini mcp add --scope user --transport http brine https://brine.example.com/mcp",
 	} {

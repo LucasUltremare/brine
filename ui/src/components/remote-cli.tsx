@@ -40,7 +40,7 @@ export function Command({ text }: { text: string }) {
 function after(cli: RemoteCLI): string {
   switch (cli) {
     case "claude":
-      return "Then start Claude Code, run /mcp and sign in to brine.";
+      return "It opens the browser to sign in. With an older Claude Code, start it, run /mcp and sign in to brine.";
     case "codex":
       return "Codex signs in right away.";
     case "gemini":

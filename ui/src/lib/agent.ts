@@ -147,14 +147,14 @@ const GEMINI_PRIVATE =
 /**
  * The line that connects a CLI on another computer to this Brine, over
  * HTTPS with a sign-in. Claude Code refuses a name it already has, so its
- * line removes the old one first; the others replace it. Kept in step with
+ * line removes the old one first; the others replace it. It signs in too. Kept in step with
  * remoteLine in cmd/brine/mcpremote.go.
  */
 export function remoteLine(cli: RemoteCLI, base: string, isPrivate = false): string {
   const url = `${base.replace(/\/+$/, "")}/mcp`;
   switch (cli) {
     case "claude":
-      return `claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine ${url}`;
+      return `claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine ${url}; claude mcp login brine`;
     case "codex":
       return `codex mcp add brine --url ${url}`;
     case "gemini":
