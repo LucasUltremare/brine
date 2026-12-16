@@ -220,6 +220,7 @@ func up(args []string) error {
 	spares := fs.Int("spares", 1, "ready clones kept per project (0 disables)")
 	listen := fs.String("listen", envOr("BRINE_LISTEN", "127.0.0.1:7433"), "web UI address on this computer (loopback; other devices use Settings → Network)")
 	mcpListen := fs.String("mcp-listen", envOr("BRINE_MCP_LISTEN", "127.0.0.1:7434"), `MCP endpoint for orchestrators and the Brine agent ("off" disables). On Linux, use an address containers reach, e.g. the docker0 address`)
+	previewPorts := fs.String("preview-ports", envOr("BRINE_PREVIEW_PORTS", "7440"), `first of the ports that show sessions' web servers, one per session ("off" disables)`)
 	mcpContainerURL := fs.String("mcp-container-url", os.Getenv("BRINE_MCP_CONTAINER_URL"), "MCP URL as the Brine agent's container sees it (default: derived from --mcp-listen)")
 	fs.Parse(args)
 
@@ -531,14 +532,22 @@ func up(args []string) error {
 		Restart: func() { restarting.Store(true); stop() }}
 	apiSrv.Update = updater
 	go updater.Run(ctx, 20*time.Second, 6*time.Hour)
+	pv, err := startPreview(*previewPorts, host, m, be, st, auth, log)
+	if err != nil {
+		return err
+	}
+	defer pv.close()
+	apiSrv.Preview = pv.svc
 	handler := apiSrv.Handler()
-	webHandler := auth.Wrap(handler, web.Handler())
+	webHandler := auth.Wrap(handler, web.HandlerFrames(pv.frames))
 	netMgr := netx.New(netx.Config{
 		Store: st, Vault: vlt, Handler: webHandler, Port: portNum, DataDir: data, Log: log,
-		SetHosts: auth.SetHosts,
-		Publish:  func(typ string, d any) { hub.Publish(typ, d) },
+		SetHosts:     auth.SetHosts,
+		Publish:      func(typ string, d any) { hub.Publish(typ, d) },
+		PreviewPorts: pv.ports(), Preview: pv.handler(),
 	})
 	apiSrv.Net, apiSrv.Addresses = netMgr, netMgr.Addresses
+	pv.net.Store(netMgr)
 
 	sock := paths.Socket(data)
 	ul, err := api.ListenUnix(sock)

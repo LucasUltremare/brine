@@ -82,6 +82,19 @@ func (m *Manager) listenPreviews(listen func(port int) (net.Listener, error)) []
 	return out
 }
 
+// PreviewHosts are the host names, besides loopback, on which the preview
+// ports are served: the LAN addresses and the tailnet names. Not the tunnel.
+func (m *Manager) PreviewHosts() []string {
+	hosts := m.ln.ips()
+	if s := m.ts.status(); s.URL != "" {
+		hosts = append(hosts, s.DNSName)
+		if !s.HTTPS && s.Hostname != "" {
+			hosts = append(hosts, s.Hostname)
+		}
+	}
+	return hosts
+}
+
 func closeAll(srvs []*http.Server) {
 	for _, s := range srvs {
 		_ = s.Close()
