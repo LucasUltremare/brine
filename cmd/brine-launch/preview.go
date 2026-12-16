@@ -168,9 +168,15 @@ func (o owner) name() string {
 	if o.comm == "" {
 		return ""
 	}
-	// node vite, python3 -m http.server: the script says more than the interpreter.
-	switch o.comm {
-	case "node", "bun", "deno", "python", "python3", "ruby", "php":
+	// node vite, python3 -m http.server: the script says more than the
+	// interpreter. Recent Node names its main thread "MainThread", so the
+	// interpreter comes from the command line when it is one of these.
+	interp := map[string]bool{"node": true, "bun": true, "deno": true, "python": true, "python3": true, "ruby": true, "php": true}
+	comm := o.comm
+	if len(o.args) > 0 && interp[filepath.Base(o.args[0])] {
+		comm = filepath.Base(o.args[0])
+	}
+	if interp[comm] {
 		for _, a := range o.args[min(1, len(o.args)):] {
 			if a == "" || strings.HasPrefix(a, "-") {
 				continue
@@ -179,7 +185,7 @@ func (o owner) name() string {
 			if len(base) > 40 {
 				base = base[:40]
 			}
-			return o.comm + " " + base
+			return comm + " " + base
 		}
 	}
 	return o.comm

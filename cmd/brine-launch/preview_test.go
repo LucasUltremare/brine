@@ -173,3 +173,21 @@ func TestDialRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerName(t *testing.T) {
+	for _, c := range []struct {
+		o    owner
+		want string
+	}{
+		{owner{comm: "node", args: []string{"node", "node_modules/.bin/vite", "--port", "5173"}}, "node vite"},
+		{owner{comm: "MainThread", args: []string{"node", "node_modules/.bin/vite"}}, "node vite"},
+		{owner{comm: "MainThread", args: []string{"/usr/local/bin/node", "--inspect", "server.js"}}, "node server.js"},
+		{owner{comm: "python3", args: []string{"python3", "-m", "http.server"}}, "python3 http.server"},
+		{owner{comm: "nginx", args: []string{"nginx: master process"}}, "nginx"},
+		{owner{}, ""},
+	} {
+		if got := c.o.name(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.o, got, c.want)
+		}
+	}
+}
