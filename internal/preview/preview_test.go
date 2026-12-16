@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -251,6 +252,8 @@ func site(t *testing.T) int {
 		w.Header().Add("Set-Cookie", "__Host-brine_auth=evil; Path=/; Secure")
 		w.Header().Add("Set-Cookie", fmt.Sprintf("BRINE_PV_%d=evil; Path=/", port))
 		w.Header().Add("Set-Cookie", "site=1; Path=/")
+		w.Header().Add("Set-Cookie", "sid=secret; Path=/; Domain=127.0.0.1; HttpOnly")
+		w.Header().Add("Set-Cookie", "bpv0123456789ab_sid=forged; Path=/")
 		w.Header().Set("Clear-Site-Data", `"cookies"`)
 		w.Header().Set("Strict-Transport-Security", "max-age=1")
 	})
@@ -305,7 +308,8 @@ func TestProxyRewritesAndFilters(t *testing.T) {
 	c.Jar.SetCookies(&url.URL{Scheme: "http", Host: "127.0.0.1"}, []*http.Cookie{{Name: "theirs", Value: "1", Path: "/"}})
 
 	resp, body := get(t, c, origin+"/", "Origin", origin, "Referer", origin+"/page")
-	want := fmt.Sprintf("host=localhost:%d origin=http://localhost:%d referer=http://localhost:%d/page cookie=theirs=1", port, port, port)
+	// theirs=1 is the host's (another port's, another service's): not the site's.
+	want := fmt.Sprintf("host=localhost:%d origin=http://localhost:%d referer=http://localhost:%d/page cookie=", port, port, port)
 	if resp.StatusCode != 200 || body != want {
 		t.Fatalf("got %d %q\nwant %q", resp.StatusCode, body, want)
 	}
@@ -324,8 +328,15 @@ func TestProxyRewritesAndFilters(t *testing.T) {
 
 	resp, _ = get(t, c, origin+"/cookies")
 	got := resp.Header.Values("Set-Cookie")
-	if len(got) != 1 || got[0] != "site=1; Path=/" {
+	ns := h.s.namespace(h.pport, 1)
+	if len(got) != 2 || got[0] != "site=1; Path=/" || got[1] != ns+"sid=secret; Path=/; HttpOnly" {
 		t.Errorf("Set-Cookie passed: %q", got)
+	}
+	// The site gets back what it set, under its names; nothing else.
+	_, body = get(t, c, origin+"/")
+	_, cookies, _ := strings.Cut(body, "cookie=")
+	if parts := strings.Split(cookies, "; "); len(parts) != 2 || !slices.Contains(parts, "site=1") || !slices.Contains(parts, "sid=secret") {
+		t.Errorf("site's cookies: %q", cookies)
 	}
 	for _, k := range []string{"Clear-Site-Data", "Strict-Transport-Security"} {
 		if resp.Header.Get(k) != "" {
@@ -1163,5 +1174,31 @@ func TestPendingLinksPerDevice(t *testing.T) {
 	}
 	if !h.s.ShouldAudit("s1", port, dev) || h.s.ShouldAudit("s1", port, dev) || !h.s.ShouldAudit("s1", port+1, dev) {
 		t.Error("audit: once per device, session and port")
+	}
+}
+
+// Another session's site, on another preview port, gets none of the first
+// site's cookies, even those the browser sends it; a new daemon run or a new
+// owner of the port starts with none.
+func TestSiteCookiesStayWithTheSite(t *testing.T) {
+	h := newHarness(t, 2)
+	h.session("a", store.StatusRunning, "ok")
+	h.session("b", store.StatusRunning, "ok")
+	port := site(t)
+	c := h.browser("owner")
+	originA := h.open(c, "a", port, Viewer{Owner: true})
+	originB := h.open(c, "b", port, Viewer{Owner: true})
+	get(t, c, originA+"/cookies")
+	if _, body := get(t, c, originA+"/"); !strings.Contains(body, "sid=secret") {
+		t.Fatalf("A's own cookie: %q", body)
+	}
+	if _, body := get(t, c, originB+"/"); !strings.HasSuffix(body, "cookie=") {
+		t.Errorf("B got A's cookies: %q", body)
+	}
+	// The namespace depends on the run and the generation.
+	other := New(Config{Ports: h.s.Ports()})
+	defer other.Close()
+	if other.namespace(h.pport, 1) == h.s.namespace(h.pport, 1) || h.s.namespace(h.pport, 1) == h.s.namespace(h.pport, 2) {
+		t.Error("namespaces repeat")
 	}
 }

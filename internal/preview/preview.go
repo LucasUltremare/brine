@@ -19,7 +19,9 @@
 //     it from the address. Every request then checks that cookie and the
 //     device's own Brine cookie (cookies are shared between the ports of a
 //     host), so a revoked device loses the preview at once.
-//   - Neither cookie ever reaches the site, and the site cannot set them.
+//   - Neither cookie ever reaches the site, and the site cannot set them. The
+//     site gets only the cookies it set itself (cookies.go): not those of
+//     other sessions' sites or of other services on the same host name.
 //   - Every failure is a page that says what to do and retries by itself.
 package preview
 
@@ -120,14 +122,16 @@ type Service struct {
 	pool   *pool
 	limits limits
 
-	mu         sync.Mutex
-	tokens     map[string]*pending // sha256(token) -> pending entry
-	grants     map[string]*grant   // sha256(cookie) -> grant
-	transports map[string]*http.Transport
-	portsCache map[string]cachedPorts
-	ids        map[string]idCache
-	audited    map[string]time.Time
-	oldImage   sync.Map // container name -> true
+	mu          sync.Mutex
+	tokens      map[string]*pending // sha256(token) -> pending entry
+	grants      map[string]*grant   // sha256(cookie) -> grant
+	transports  map[string]*http.Transport
+	portsCache  map[string]cachedPorts
+	ids         map[string]idCache
+	audited     map[string]time.Time
+	salt        string      // this run's: cookie namespaces differ from the last run's
+	siteCookies cookieNames // names of cookies sites set readable, per namespace
+	oldImage    sync.Map    // container name -> true
 
 	stop chan struct{}
 }
@@ -145,8 +149,8 @@ func New(cfg Config) *Service {
 	}
 	s := &Service{cfg: cfg, pool: newPool(cfg.Ports), tokens: map[string]*pending{}, grants: map[string]*grant{},
 		transports: map[string]*http.Transport{}, portsCache: map[string]cachedPorts{}, ids: map[string]idCache{},
-		audited: map[string]time.Time{},
-		stop:    make(chan struct{})}
+		audited: map[string]time.Time{}, salt: randomToken(),
+		stop: make(chan struct{})}
 	go s.janitor()
 	return s
 }
@@ -204,6 +208,13 @@ func (s *Service) sweep(ctx context.Context, now time.Time) {
 	for id := range s.transports {
 		ids = append(ids, id)
 	}
+	keep := map[string]bool{}
+	for _, port := range s.pool.ports {
+		if _, gen, ok := s.pool.owner(port); ok {
+			keep[s.namespace(port, gen)] = true
+		}
+	}
+	s.siteCookies.forget(keep)
 	for k, t := range s.audited {
 		if now.Sub(t) > auditEvery {
 			delete(s.audited, k)

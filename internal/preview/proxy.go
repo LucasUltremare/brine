@@ -212,7 +212,7 @@ func (s *Service) proxy(id string) http.Handler {
 	return &httputil.ReverseProxy{
 		Transport:     s.transport(id),
 		FlushInterval: -1, // SSE, streaming and HMR updates pass at once
-		Rewrite:       rewrite,
+		Rewrite:       s.rewrite,
 		ModifyResponse: func(resp *http.Response) error {
 			tg := resp.Request.Context().Value(ctxKey{}).(*target)
 			return s.modify(resp, tg)
@@ -245,7 +245,7 @@ func (s *Service) proxy(id string) http.Handler {
 
 // rewrite addresses the site as it expects on its own machine: many dev
 // servers refuse an unknown Host or Origin.
-func rewrite(pr *httputil.ProxyRequest) {
+func (s *Service) rewrite(pr *httputil.ProxyRequest) {
 	tg := pr.In.Context().Value(ctxKey{}).(*target)
 	local := "localhost:" + itoa(tg.g.cport)
 	pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", local, local
@@ -260,29 +260,7 @@ func rewrite(pr *httputil.ProxyRequest) {
 			pr.Out.Header.Del("Referer")
 		}
 	}
-	filterCookies(pr.Out)
-}
-
-// brineCookie: Brine's own cookie and the preview's, never the site's to
-// read or set.
-func brineCookie(name string) bool {
-	n := strings.ToLower(name)
-	n = strings.TrimPrefix(strings.TrimPrefix(n, "__host-"), "__secure-")
-	return strings.HasPrefix(n, "brine_")
-}
-
-func filterCookies(r *http.Request) {
-	cs := r.Cookies()
-	r.Header.Del("Cookie")
-	var keep []string
-	for _, c := range cs {
-		if !brineCookie(c.Name) {
-			keep = append(keep, c.Name+"="+c.Value)
-		}
-	}
-	if len(keep) > 0 {
-		r.Header.Set("Cookie", strings.Join(keep, "; "))
-	}
+	s.requestCookies(pr.Out, s.namespace(tg.pport, tg.g.gen))
 }
 
 // modify fixes the site's answer for its new address and strips what could
@@ -292,17 +270,7 @@ func (s *Service) modify(resp *http.Response, tg *target) error {
 	if loc := h.Get("Location"); loc != "" {
 		h.Set("Location", rewriteLocation(loc, tg.g.cport))
 	}
-	var keep []string
-	for _, line := range h.Values("Set-Cookie") {
-		name, _, _ := strings.Cut(line, "=")
-		if !brineCookie(strings.TrimSpace(name)) {
-			keep = append(keep, line)
-		}
-	}
-	h.Del("Set-Cookie")
-	for _, line := range keep {
-		h.Add("Set-Cookie", line)
-	}
+	s.responseCookies(h, s.namespace(tg.pport, tg.g.gen))
 	// Host-wide effects: cookies of every port (Brine's sign-in), HTTPS
 	// pinning, other services, a worker scope.
 	for _, k := range []string{"Clear-Site-Data", "Strict-Transport-Security", "Alt-Svc", "Service-Worker-Allowed"} {
