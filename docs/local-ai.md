@@ -77,10 +77,16 @@ lists `GET /v1/models`. Not done, on purpose:
   Windows) let every container reach the host's loopback through `host.docker.internal` /
   `host.containers.internal`. A local session warns when it can reach port 11434
   directly.
-- Rootless Podman with slirp4netns reaches the MCP endpoint on loopback only with
-  `allow_host_loopback`, which opens everything on the host's loopback (Ollama, Brine's
-  UI, other programs). Brine uses it for the agent's machine, but refuses local sessions
-  and local chat there (`session.ErrLocalLoopback`). On Linux with Docker Engine or rootful Podman, Ollama on `127.0.0.1` is out of
+- Rootless Podman on Linux (also inside WSL): a container reaches the endpoint on loopback
+  over the network only when the host's whole loopback is opened to it (Ollama, Brine's UI,
+  other programs). Brine does not do that. The daemon also listens on a Unix socket,
+  `<data>/run/brine.sock`, and mounts that folder read-only into the local sessions and the
+  agent's machine only. `brine-launch init` relays `127.0.0.1:7434` inside the container to
+  it. The socket serves the same endpoint, so every request still needs its token.
+- Where the socket cannot be used (SELinux in enforcing mode, a data folder whose path is
+  too long for a socket), Brine falls back to `allow_host_loopback` for the agent's machine,
+  and refuses local sessions and local chat (`session.ErrLocalLoopback`).
+- On Linux with Docker Engine or rootful Podman, Ollama on `127.0.0.1` is out of
   the containers' reach.
 - The proxy token is in the CLI's environment inside the container, like the account
   tokens of other sessions. It is worth only that session's model while that session runs.

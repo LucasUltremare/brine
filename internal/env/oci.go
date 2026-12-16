@@ -178,6 +178,11 @@ func runArgs(s Spec, podman, rootless bool, head []string) ([]string, error) {
 		}
 		args = append(args, "--mount", opt)
 	}
+	if s.HostSocket != "" {
+		// No relabel: every container with it shares this folder.
+		args = append(args, "--mount", "type=bind,src="+s.HostSocket+",dst="+SocketDir+",readonly",
+			"--env", "BRINE_RELAY=1")
+	}
 	envKeys := make([]string, 0, len(s.Env))
 	for k := range s.Env {
 		envKeys = append(envKeys, k)

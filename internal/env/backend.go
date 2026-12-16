@@ -128,6 +128,11 @@ type Spec struct {
 	// HostLoopbackAddr (rootless Podman with slirp4netns). Only the Brine
 	// agent's machine gets it: the daemon's MCP endpoint listens on loopback.
 	HostLoopback bool
+	// HostSocket is a folder of this computer holding the daemon's Unix
+	// socket, mounted read-only at SocketDir (rootless Podman on Linux).
+	// brine-launch relays SocketURL to it, so the container reaches Brine's
+	// endpoint and nothing else on the host's loopback.
+	HostSocket string
 }
 
 // HostGatewayName is how a container with HostGateway names the host.
@@ -135,6 +140,14 @@ const HostGatewayName = "host.docker.internal"
 
 // HostLoopbackAddr is the host's loopback as a HostLoopback container sees it.
 const HostLoopbackAddr = "10.0.2.2"
+
+// A container with HostSocket. Must match cmd/brine-launch/relay.go.
+const (
+	SocketDir  = "/run/brine"
+	SocketName = "brine.sock"
+	// SocketURL is where brine-launch listens, inside the container only.
+	SocketURL = "http://127.0.0.1:7434"
+)
 
 // Launch is what a CLI receives when it starts. Secrets travel only on
 // brine-launch's stdin.
@@ -253,6 +266,9 @@ func (s Spec) Validate() error {
 				return fmt.Errorf("CLI setup source %q does not match %q", m.Source, m.Target)
 			}
 		}
+	}
+	if s.HostSocket != "" && (!strings.HasPrefix(s.HostSocket, "/") || s.HostSocket == "/" || strings.ContainsAny(s.HostSocket, ",\n\x00")) {
+		return fmt.Errorf("invalid socket folder %q", s.HostSocket)
 	}
 	for k := range s.Env {
 		if !envNameRe.MatchString(k) || (forbiddenEnv.MatchString(k) && !allowedEnv[k]) {

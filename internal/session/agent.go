@@ -27,6 +27,9 @@ type AgentConfig struct {
 	Token func(sessionID string) string
 	// HostLoopback: MCPURL is on the host's loopback (see env.Spec).
 	HostLoopback bool
+	// HostSocket: MCPURL is env.SocketURL, relayed to the socket in this
+	// folder (see env.Spec).
+	HostSocket string
 }
 
 // SetAgent enables agent sessions.

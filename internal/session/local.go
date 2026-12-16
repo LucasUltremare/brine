@@ -23,6 +23,9 @@ type LocalConfig struct {
 	// HostLoopback: containers reach URL only with the host's whole loopback
 	// opened to them (see env.Spec). Local models are refused then.
 	HostLoopback bool
+	// HostSocket: URL is env.SocketURL, relayed to the socket in this folder
+	// (see env.Spec).
+	HostSocket string
 	// Prepare checks that a model can run a session and readies it. It
 	// returns the model's name as the session's requests must use it.
 	Prepare func(ctx context.Context, model string) (string, error)

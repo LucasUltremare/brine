@@ -395,6 +395,20 @@ func up(args []string) error {
 		mcpURL = "http://" + ml.Addr().String() + "/mcp"
 		cu := *mcpContainerURL
 		loopback := false
+		sockDir := ""
+		listeners := []net.Listener{ml}
+		// Rootless Podman on Linux: containers cannot reach the host's
+		// loopback unless all of it is opened to them. Give the ones that talk
+		// to Brine a socket instead.
+		if h, _, _ := net.SplitHostPort(ml.Addr().String()); cu == "" && runtime.GOOS == "linux" && info.Backend == "podman" &&
+			info.Rootless && !info.Remote && isLoopback(h) && !selinuxEnforcing() {
+			if sl, dir, err := listenHostSocket(data); err != nil {
+				log.Warn("MCP: no socket for containers; using the network", "err", err)
+			} else {
+				listeners, sockDir = append(listeners, sl), dir
+				cu = env.SocketURL + "/mcp"
+			}
+		}
 		if cu == "" {
 			gw := env.HostGatewayName
 			if info.Backend == "podman" {
@@ -408,7 +422,6 @@ func up(args []string) error {
 			}
 			cu = "http://" + gw + ":" + mport + "/mcp"
 		}
-		listeners := []net.Listener{ml}
 		// Rootful Podman on Linux: containers on its default network reach
 		// the host at that network's gateway, not at 127.0.0.1. Listen there
 		// too, and point the Brine agent at it.
@@ -425,11 +438,11 @@ func up(args []string) error {
 				}
 			}
 		}
-		m.SetAgent(session.AgentConfig{MCPURL: cu, Token: tokens.Agent, HostLoopback: loopback})
+		m.SetAgent(session.AgentConfig{MCPURL: cu, Token: tokens.Agent, HostLoopback: loopback, HostSocket: sockDir})
 		// Local AI (beta): sessions with a local model reach it only through
 		// the /llm/ proxy on this same endpoint (internal/llmproxy).
 		m.SetLocal(session.LocalConfig{URL: strings.TrimSuffix(cu, "/mcp") + llmproxy.Prefix, Token: tokens.LLM,
-			HostLoopback: loopback, Prepare: localAI.PrepareSession, Normalize: localai.NormalizeName})
+			HostLoopback: loopback, HostSocket: sockDir, Prepare: localAI.PrepareSession, Normalize: localai.NormalizeName})
 		llm := &llmproxy.Proxy{Check: tokens.CheckLLM, Log: log,
 			Resolve: func(ctx context.Context, id string) (llmproxy.Target, error) {
 				model, err := m.LocalModel(ctx, id)

@@ -171,6 +171,38 @@ func TestLocalRefusedOnHostLoopback(t *testing.T) {
 	}
 }
 
+// Rootless Podman: the containers that talk to Brine get its socket, and no
+// way to the host's network; other sessions get neither.
+func TestHostSocket(t *testing.T) {
+	ctx := context.Background()
+	m, fb, _ := setup(t, 8)
+	tok := func(string) string { return "t" }
+	m.SetAgent(AgentConfig{MCPURL: env.SocketURL + "/mcp", Token: tok, HostSocket: "/data/run"})
+	m.SetLocal(LocalConfig{URL: env.SocketURL + "/llm", Token: tok, HostSocket: "/data/run",
+		Prepare: func(_ context.Context, model string) (string, error) { return model, nil }})
+	machine, err := m.BrineMachine(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, _, err := m.Create(ctx, CreateRequest{Project: "api", CLI: CLILocal, Model: "qwen3:14b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell, _, err := m.Create(ctx, CreateRequest{Project: "api", CLI: "shell"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		x    store.Session
+		want string
+	}{{machine, "/data/run"}, {local, "/data/run"}, {shell, ""}} {
+		sp := fb.specs[c.x.ContainerName]
+		if sp.HostSocket != c.want || sp.HostLoopback || sp.HostGateway {
+			t.Errorf("%s: socket %q, loopback %v, gateway %v", c.x.Name, sp.HostSocket, sp.HostLoopback, sp.HostGateway)
+		}
+	}
+}
+
 func TestIsChatMachine(t *testing.T) {
 	ctx := context.Background()
 	m, _, _ := setup(t, 8)

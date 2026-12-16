@@ -105,6 +105,9 @@ func usage() {
 func initCmd() error {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)
+	if err := startRelay(); err != nil {
+		return err
+	}
 	<-ch
 	_ = exec.Command("tmux", "kill-server").Run()
 	return nil

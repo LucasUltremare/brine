@@ -112,8 +112,9 @@ those models instead of Claude (`brine session new --cli local --model qwen3:14b
 installed models that can call tools are offered, every local session gets a 32k-token
 context (Brine makes a copy of the model with that setting, `<model>-brine-32k`, which
 shares its weights), and Ollama 0.14 or later is needed. It is experimental: local models
-are much weaker than Claude. With rootless Podman and slirp4netns, local sessions and local
-chat are refused: their container would reach everything on the computer's localhost.
+are much weaker than Claude. With rootless Podman on a system that enforces SELinux, local
+sessions and local chat are refused: their container would reach everything on the computer's
+localhost.
 
 Settings → Local AI → **Other runtimes (beta)** takes the address of a server with the
 OpenAI-compatible API (LM Studio, llama.cpp's `llama-server`) and lists its models. Brine
@@ -149,7 +150,7 @@ The MCP endpoint listens on `127.0.0.1:7434` (`--mcp-listen`, `off` disables). T
 agent's container reaches it at `host.docker.internal` (Docker, Colima, OrbStack) or
 `host.containers.internal` (Podman). On Linux, Brine also listens where containers reach the
 host: the `docker0` address with Docker Engine, the default network's gateway with rootful
-Podman.
+Podman, and a Unix socket mounted into the container with rootless Podman.
 
 The web UI lives in [ui/](ui). `pnpm install && pnpm build` builds it into
 `internal/web/ui`, and `go build ./cmd/brine` embeds it. For UI work, run the daemon and then

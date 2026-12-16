@@ -200,6 +200,35 @@ func TestParseSize(t *testing.T) {
 	}
 }
 
+func TestHostSocketMount(t *testing.T) {
+	join := func(s Spec) string {
+		args, err := CreateArgs(s, true, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(args, " ")
+	}
+	s := spec()
+	if a := join(s); strings.Contains(a, SocketDir) || strings.Contains(a, "BRINE_RELAY") {
+		t.Fatalf("a socket nobody asked for: %s", a)
+	}
+	s.HostSocket = "/data/run"
+	a := join(s)
+	if !strings.Contains(a, "--mount type=bind,src=/data/run,dst=/run/brine,readonly --env BRINE_RELAY=1") {
+		t.Fatalf("no socket: %s", a)
+	}
+	if strings.Contains(a, "allow_host_loopback") {
+		t.Fatalf("the socket came with the host's loopback: %s", a)
+	}
+	// It becomes part of --mount: nothing may add options to it.
+	for _, bad := range []string{"relative", "/data/run,dst=/etc"} {
+		s.HostSocket = bad
+		if _, err := CreateArgs(s, true, true); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}
+
 func TestHostLoopbackOnlyForRootlessPodman(t *testing.T) {
 	s := spec()
 	s.HostLoopback = true
