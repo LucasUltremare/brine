@@ -175,7 +175,10 @@ func (s *Service) janitor() {
 			return
 		case <-t.C:
 		}
-		s.sweep(context.Background(), time.Now())
+		func() {
+			defer s.survive("janitor", nil)
+			s.sweep(context.Background(), time.Now())
+		}()
 	}
 }
 

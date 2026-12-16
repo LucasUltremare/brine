@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"html"
 	"net"
 	"net/http"
 	"net/url"
@@ -174,7 +175,15 @@ func (s *Service) enter(w http.ResponseWriter, r *http.Request, pport int, hostn
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName(pport, g.secure), Value: value, Path: "/",
 		HttpOnly: true, Secure: g.secure, SameSite: http.SameSiteStrictMode})
-	http.Redirect(w, r, p.path, http.StatusSeeOther)
+	// Not a redirect: the browser would count the redirected request as
+	// started by the UI (same-site), which the proxy refuses. This page
+	// moves on from the preview's own origin.
+	n := nonce()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+n+"'; base-uri 'none'; frame-ancestors "+g.uiOrigin)
+	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Brine preview</title>` +
+		`<body style="background:#050d1b"><a id="go" href="` + html.EscapeString(p.path) + `">Open</a>` +
+		`<script nonce="` + n + `">location.replace(document.getElementById("go").getAttribute("href"))</script>`))
 }
 
 // grantFor finds the request's valid grant for this port. Every cookie of

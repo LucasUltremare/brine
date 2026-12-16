@@ -92,6 +92,7 @@ type harness struct {
 	sessions map[string]store.Session
 	viewers  bool
 	revoked  map[string]chan struct{}
+	panicOn  string // Lookup panics for this session
 }
 
 // newHarness serves a Service on n preview ports of 127.0.0.1.
@@ -114,6 +115,9 @@ func newHarness(t *testing.T, n int) *harness {
 		Lookup: func(_ context.Context, id string) (store.Session, error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
+			if id == h.panicOn {
+				panic("lookup bug")
+			}
 			x, ok := h.sessions[id]
 			if !ok {
 				return x, store.ErrNotFound
@@ -192,13 +196,9 @@ func (h *harness) open(c *http.Client, id string, port int, v Viewer) string {
 	if err != nil {
 		h.t.Fatalf("issue: %v", err)
 	}
-	resp, err := c.Get(link)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
-		h.t.Fatalf("enter: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	resp, body := get(h.t, c, link)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `href="/"`) {
+		h.t.Fatalf("enter: %d %q", resp.StatusCode, body)
 	}
 	u, _ := url.Parse(link)
 	return "http://" + u.Host
@@ -637,9 +637,9 @@ func TestTokens(t *testing.T) {
 	}
 	// A fresh one works, lands on / (not another host) and leaves no token in the address.
 	link, _ = h.s.Issue(ctx, "s1", port, dev, "http://127.0.0.1:7433", "//evil.example/x")
-	resp, _ := get(t, c, link)
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
-		t.Fatalf("enter: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	resp, body := get(t, c, link)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `href="/"`) || strings.Contains(body, "evil") {
+		t.Fatalf("enter: %d %q", resp.StatusCode, body)
 	}
 	if cd := resp.Header.Get("Clear-Site-Data"); cd == "" {
 		t.Error("the first entry of a generation should clear the origin's storage")
@@ -655,6 +655,15 @@ func TestTokens(t *testing.T) {
 	origin := "http://" + u.Host
 	if _, body := get(t, c, origin+"/"); !strings.HasPrefix(body, "host=") {
 		t.Fatalf("site: %q", body)
+	}
+	// The Brine cookie alone opens nothing: not the enter page without a
+	// token, not the site.
+	fresh := h.browser("dev1")
+	for _, u := range []string{origin + EnterPath, origin + EnterPath + "?t=", origin + EnterPath + "?t=guess", origin + "/"} {
+		resp, body := get(t, fresh, u)
+		if resp.StatusCode == 200 || strings.HasPrefix(body, "host=") || len(resp.Cookies()) > 0 {
+			t.Errorf("%s with only brine_auth: %d %q", u, resp.StatusCode, body)
+		}
 	}
 	// The cookie alone, without the device's Brine cookie, is not enough.
 	bare := h.browser("")
@@ -797,9 +806,53 @@ func TestCrossSiteAndServiceWorker(t *testing.T) {
 			t.Errorf("%s: %d", name, resp.StatusCode)
 		}
 	}
-	// A navigation from the UI (same-site) is how the frame loads.
-	if resp, _ := get(t, c, origin+"/", "Sec-Fetch-Site", "same-site", "Sec-Fetch-Mode", "navigate"); resp.StatusCode != 200 {
-		t.Errorf("navigation: %d", resp.StatusCode)
+	// The site's own navigations and fetches pass.
+	for _, mode := range []string{"navigate", "cors", "websocket"} {
+		if resp, _ := get(t, c, origin+"/", "Sec-Fetch-Site", "same-origin", "Sec-Fetch-Mode", mode); resp.StatusCode != 200 {
+			t.Errorf("same-origin %s: %d", mode, resp.StatusCode)
+		}
+	}
+}
+
+// Session A's site reaches for session B's preview port. The browser sends
+// along every cookie of the host (Brine's, and B's preview cookie, since the
+// user opened B too); none of it may get A in.
+func TestOtherSessionCannotUsePreview(t *testing.T) {
+	h := newHarness(t, 2)
+	h.session("a", store.StatusRunning, "ok")
+	h.session("b", store.StatusRunning, "ok")
+	port := site(t)
+	c := h.browser("dev1")
+	originA := h.open(c, "a", port, Viewer{DeviceID: "d1"})
+	originB := h.open(c, "b", port, Viewer{DeviceID: "d1"})
+	if originA == originB {
+		t.Fatal("two sessions share a preview origin")
+	}
+	for name, hdr := range map[string][]string{
+		"fetch":          {"Sec-Fetch-Site", "same-site", "Sec-Fetch-Mode", "cors", "Sec-Fetch-Dest", "empty", "Origin", originA},
+		"no-cors fetch":  {"Sec-Fetch-Site", "same-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image"},
+		"navigation":     {"Sec-Fetch-Site", "same-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document"},
+		"framed":         {"Sec-Fetch-Site", "same-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "iframe"},
+		"websocket":      {"Sec-Fetch-Site", "same-site", "Sec-Fetch-Mode", "websocket", "Origin", originA},
+		"old browser ws": {"Origin", originA},
+	} {
+		resp, body := get(t, c, originB+"/", hdr...)
+		if resp.StatusCode != http.StatusForbidden || strings.HasPrefix(body, "host=") {
+			t.Errorf("%s from A to B: %d %q", name, resp.StatusCode, body)
+		}
+	}
+	// A's own cookie means nothing on B's port, even sent from B's origin.
+	var aCookie *http.Cookie
+	for _, ck := range c.Jar.Cookies(&url.URL{Scheme: "http", Host: "127.0.0.1"}) {
+		if ck.Name == cookieName(h.s.pool.ports[0], false) {
+			aCookie = ck
+		}
+	}
+	only := h.browser("dev1")
+	only.Jar.SetCookies(&url.URL{Scheme: "http", Host: "127.0.0.1"}, []*http.Cookie{
+		{Name: cookieName(h.s.pool.ports[1], false), Value: aCookie.Value, Path: "/"}})
+	if resp, body := get(t, only, originB+"/"); resp.StatusCode == 200 || strings.HasPrefix(body, "host=") {
+		t.Errorf("A's cookie under B's name: %d %q", resp.StatusCode, body)
 	}
 }
 
@@ -884,5 +937,71 @@ func TestHelpers(t *testing.T) {
 	if classify(2, "usage: brine-launch") != StateOldImage || classify(1, "Error: container state improper") != StateRestarting ||
 		classify(1, "boom") != StateLost {
 		t.Error("classify")
+	}
+}
+
+// The checks run when each WebSocket opens, not only for pages.
+func TestWebSocketOpenChecks(t *testing.T) {
+	h := newHarness(t, 1)
+	h.session("a", store.StatusRunning, "ok")
+	h.session("b", store.StatusRunning, "ok")
+	port := site(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	dial := func(c *http.Client, origin string) error {
+		ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(origin, "http")+"/ws",
+			&websocket.DialOptions{HTTPClient: c, HTTPHeader: http.Header{"Origin": {origin}}})
+		if err == nil {
+			ws.CloseNow()
+		}
+		return err
+	}
+	c := h.browser("dev1")
+	origin := h.open(c, "a", port, Viewer{DeviceID: "d1"})
+	if err := dial(c, origin); err != nil {
+		t.Fatalf("with its cookie: %v", err)
+	}
+	if dial(h.browser("dev1"), origin) == nil {
+		t.Error("WebSocket opened with only the Brine cookie")
+	}
+	// View-only, once the setting goes off.
+	h.mu.Lock()
+	h.viewers = true
+	h.mu.Unlock()
+	cv := h.browser("view1")
+	h.open(cv, "a", port, Viewer{DeviceID: "v1", ReadOnly: true})
+	h.mu.Lock()
+	h.viewers = false
+	h.mu.Unlock()
+	time.Sleep(identityCache)
+	if dial(cv, origin) == nil {
+		t.Error("view-only WebSocket opened with the setting off")
+	}
+	// The port goes to b: a's cookie no longer opens a WebSocket on it.
+	h.session("a", store.StatusStopped, "ok")
+	h.open(h.browser("owner"), "b", port, Viewer{Owner: true})
+	if dial(c, origin) == nil {
+		t.Error("WebSocket opened with a cookie of the port's previous owner")
+	}
+}
+
+// A bug in one request answers 500 and leaves the server running.
+func TestPanicStaysInRequest(t *testing.T) {
+	h := newHarness(t, 1)
+	h.session("s1", store.StatusRunning, "ok")
+	port := site(t)
+	c := h.browser("owner")
+	origin := h.open(c, "s1", port, Viewer{Owner: true})
+	h.mu.Lock()
+	h.panicOn = "s1"
+	h.mu.Unlock()
+	if resp, _ := get(t, c, origin+"/"); resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("panic: %d", resp.StatusCode)
+	}
+	h.mu.Lock()
+	h.panicOn = ""
+	h.mu.Unlock()
+	if _, body := get(t, c, origin+"/"); !strings.HasPrefix(body, "host=") {
+		t.Fatalf("after the panic: %q", body)
 	}
 }

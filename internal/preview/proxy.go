@@ -60,7 +60,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if crossSite(r) {
-		http.Error(w, "cross-site request refused", http.StatusForbidden)
+		s.fail(w, r, nil, stateErr(StateExpired, 0), http.StatusForbidden)
 		return
 	}
 	g := s.grantFor(r, pport)
@@ -102,14 +102,13 @@ func localPort(r *http.Request) int {
 	return n
 }
 
-// crossSite refuses requests made by another origin (another session's
-// preview, the UI, any web page), except a plain navigation: those cannot
-// read the answer. Ports of one host are "same-site", hence the check.
+// crossSite refuses requests another origin started: another session's
+// preview, the UI, any web page. Ports of one host are "same-site", so
+// SameSite cookies do not tell them apart; the browser's Sec-Fetch-Site and
+// Origin do. Navigations count too (a site could open another session's
+// preview): only /__brine/enter, which needs a one-time token, may be
+// reached from elsewhere, and it moves on to the site from its own origin.
 func crossSite(r *http.Request) bool {
-	nav := r.Header.Get("Sec-Fetch-Mode") == "navigate" && (r.Method == http.MethodGet || r.Method == http.MethodHead)
-	if nav {
-		return false
-	}
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "same-site", "cross-site":
 		return true
@@ -136,6 +135,7 @@ func (s *Service) guard(r *http.Request, g *grant) (context.Context, context.Can
 		revoked = s.cfg.Revoked(g.deviceID)
 	}
 	go func() {
+		defer s.survive("guard", cancel)
 		t := time.NewTicker(recheck)
 		defer t.Stop()
 		for {
@@ -162,6 +162,17 @@ func (s *Service) guard(r *http.Request, g *grant) (context.Context, context.Can
 		}
 	}()
 	return ctx, cancel
+}
+
+// survive keeps a bug in a background check from ending the daemon: it logs
+// the panic and runs then (which ends what the goroutine watched over).
+func (s *Service) survive(what string, then func()) {
+	if v := recover(); v != nil {
+		s.cfg.Log.Error("preview: panic", "in", what, "err", v)
+		if then != nil {
+			then()
+		}
+	}
 }
 
 func asErr(err error) *Error {
