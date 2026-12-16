@@ -24,7 +24,7 @@ type slot struct {
 	session string
 	gen     uint64
 	used    time.Time
-	cleared uint64 // generation whose browser storage was last cleared
+	cleared map[string]bool // viewers whose browser storage was cleared for gen
 }
 
 func newPool(ports []int) *pool {
@@ -67,7 +67,7 @@ func (p *pool) assign(id string, now time.Time, running func(id string) bool) (i
 		delete(p.bySession, sl.session)
 	}
 	p.gen++
-	sl.session, sl.gen, sl.used = id, p.gen, now
+	sl.session, sl.gen, sl.used, sl.cleared = id, p.gen, now, nil
 	p.bySession[id] = best
 	return best, sl.gen, nil
 }
@@ -92,17 +92,20 @@ func (p *pool) touch(port int, now time.Time) {
 	p.mu.Unlock()
 }
 
-// clearOnce reports whether the browser's storage for this port's origin
-// still has to be cleared for generation gen (the first entry after the port
+// clearOnce reports whether viewer's browser storage for this port's origin
+// still has to be cleared for generation gen (its first entry after the port
 // changed hands, or after the daemon started), and records it as done.
-func (p *pool) clearOnce(port int, gen uint64) bool {
+func (p *pool) clearOnce(port int, gen uint64, viewer string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	sl, ok := p.slots[port]
-	if !ok || sl.gen != gen || sl.cleared == gen {
+	if !ok || sl.gen != gen || sl.cleared[viewer] {
 		return false
 	}
-	sl.cleared = gen
+	if sl.cleared == nil {
+		sl.cleared = map[string]bool{}
+	}
+	sl.cleared[viewer] = true
 	return true
 }
 

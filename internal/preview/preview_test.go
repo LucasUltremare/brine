@@ -940,6 +940,38 @@ func TestHelpers(t *testing.T) {
 	}
 }
 
+// Storage belongs to a browser, so every device clears it on its first entry
+// of a generation, and so does a browser holding an older cookie of the port.
+func TestStorageClearedPerDevice(t *testing.T) {
+	h := newHarness(t, 1)
+	h.session("s1", store.StatusRunning, "ok")
+	port := site(t)
+	enter := func(c *http.Client, v Viewer) string {
+		link, err := h.s.Issue(context.Background(), "s1", port, v, "http://127.0.0.1:7433", "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, _ := get(t, c, link)
+		if resp.StatusCode != 200 {
+			t.Fatalf("enter: %d", resp.StatusCode)
+		}
+		return resp.Header.Get("Clear-Site-Data")
+	}
+	owner, dev := h.browser("owner"), h.browser("dev1")
+	if enter(owner, Viewer{Owner: true}) == "" || enter(dev, Viewer{DeviceID: "d1"}) == "" {
+		t.Fatal("each device's first entry should clear the origin's storage")
+	}
+	if cd := enter(owner, Viewer{Owner: true}); cd != "" {
+		t.Errorf("second entry cleared the site's storage again: %q", cd)
+	}
+	// A browser that still holds a cookie from an earlier run of the daemon.
+	other := h.browser("dev1")
+	other.Jar.SetCookies(&url.URL{Scheme: "http", Host: "127.0.0.1"}, []*http.Cookie{{Name: cookieName(h.pport, false), Value: "from-before", Path: "/"}})
+	if enter(other, Viewer{DeviceID: "d1"}) == "" {
+		t.Error("a stale preview cookie should clear the origin's storage")
+	}
+}
+
 // The checks run when each WebSocket opens, not only for pages.
 func TestWebSocketOpenChecks(t *testing.T) {
 	h := newHarness(t, 1)

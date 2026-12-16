@@ -168,9 +168,13 @@ func (s *Service) enter(w http.ResponseWriter, r *http.Request, pport int, hostn
 	s.mu.Lock()
 	s.grants[hashKey(value)] = &g
 	s.mu.Unlock()
-	if s.pool.clearOnce(pport, p.gen) {
-		// The port served another session (or another daemon run) before:
-		// drop what that site left in this origin's storage.
+	// Storage is per browser, not per port owner: clear it on each device's
+	// first entry of this generation, and whenever the browser still holds a
+	// preview cookie this port no longer knows (an older owner, an earlier
+	// daemon run). Cookies are left alone: they belong to the host, Brine's
+	// sign-in included.
+	stale := s.staleCookie(r, pport)
+	if s.pool.clearOnce(pport, p.gen, p.viewer) || stale {
 		h.Set("Clear-Site-Data", `"cache", "storage"`)
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName(pport, g.secure), Value: value, Path: "/",
@@ -211,6 +215,24 @@ func (s *Service) grantFor(r *http.Request, pport int) *grant {
 		return g
 	}
 	return nil
+}
+
+// staleCookie reports whether r carries a preview cookie of this port that
+// is not a live grant of its current generation.
+func (s *Service) staleCookie(r *http.Request, pport int) bool {
+	_, gen, _ := s.pool.owner(pport)
+	names := map[string]bool{cookieName(pport, false): true, cookieName(pport, true): true}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range r.Cookies() {
+		if !names[c.Name] {
+			continue
+		}
+		if g := s.grants[hashKey(c.Value)]; g == nil || g.pport != pport || g.gen != gen {
+			return true
+		}
+	}
+	return false
 }
 
 type idCache struct {
