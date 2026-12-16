@@ -3,6 +3,15 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- Fixed: files and images attached in Brine's chat failed with
+  `flag provided but not defined: -file` when Brine's machine had been created from an
+  older session image (the machine outlives updates, and its `brine-launch` comes with the
+  image). Brine now checks the machine's launcher (`brine-launch protocol`) and replaces the
+  machine when it is too old; if the session image itself is too old, the chat says to
+  update or rebuild it.
+
 ## 0.4.0 (2026-12-15)
 
 - **Settings → Local AI (beta)**, experimental: install any Ollama model by name (such as

@@ -7,6 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/LucasUltremare/brine/internal/chat"
+	daemon "github.com/LucasUltremare/brine/internal/session"
+	"github.com/LucasUltremare/brine/internal/store"
 )
 
 const pngHead = "\x89PNG\r\n\x1a\n0000"
@@ -106,5 +110,49 @@ func TestAddArgs(t *testing.T) {
 		if got := strings.Join(addArgs(c.cli, strings.Fields(c.argv), []string{"X"}), " "); got != c.want {
 			t.Errorf("%s: %s", c.argv, got)
 		}
+	}
+}
+
+// The daemon's call, with attached files, in the order internal/chat builds
+// it: this launcher must take every option (an older one stopped at
+// "flag provided but not defined: -file").
+func TestChatTakesTheDaemonsCall(t *testing.T) {
+	old := filesRoot
+	filesRoot = daemon.FilesDir
+	defer func() { filesRoot = old }()
+	const id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	files := []string{daemon.FilesDir + "/0123abcd/shot.png", daemon.FilesDir + "/89abcdef/notes.txt"}
+	for _, c := range []struct {
+		th    store.ChatThread
+		local []string
+	}{
+		{store.ChatThread{ID: id, CLI: "claude"}, nil},
+		{store.ChatThread{ID: id, CLI: "codex", CLISession: "thr_1"}, nil},
+		{store.ChatThread{ID: id, CLI: "local", CLISession: "x"}, []string{"--llm-url", "http://127.0.0.1:7434/llm", "--model", "qwen3:14b"}},
+	} {
+		argv := chat.LaunchArgv(c.th, c.local, files)
+		if argv[0] != "brine-launch" || argv[1] != "chat" {
+			t.Fatalf("%s: %q", c.th.CLI, argv)
+		}
+		o, err := parseChat(argv[2:])
+		if err != nil {
+			t.Fatalf("%s: %q: %v", c.th.CLI, argv, err)
+		}
+		if o.cli != c.th.CLI || o.thread != id || strings.Join(o.files, " ") != strings.Join(files, " ") {
+			t.Fatalf("%s: %+v", c.th.CLI, o)
+		}
+		if (c.th.CLISession != "") != (o.resume != "") || (c.local != nil) != (o.model == "qwen3:14b") {
+			t.Fatalf("%s: resume %q, model %q", c.th.CLI, o.resume, o.model)
+		}
+	}
+	if _, err := parseChat([]string{"--cli", "claude", "--thread", id, "--file", "/etc/passwd"}); err == nil {
+		t.Fatal("a file that was not attached")
+	}
+}
+
+// The daemon replaces Brine's machine when its launcher is older than this.
+func TestProtocolMatchesTheDaemon(t *testing.T) {
+	if protocol != daemon.LauncherProtocol {
+		t.Fatalf("brine-launch speaks %d, the daemon wants %d", protocol, daemon.LauncherProtocol)
 	}
 }

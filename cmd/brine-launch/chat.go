@@ -131,21 +131,41 @@ func chatArgv(cli, thread, resume, mcpURL string) ([]string, error) {
 
 func chatPIDFile(thread string) string { return "/tmp/brine-chat-" + thread + ".pid" }
 
-func chatCmd(args []string) error {
+// chatFlags are the options of `brine-launch chat`.
+type chatFlags struct {
+	cli, thread, llmURL, model, resume string
+	files                              fileList
+}
+
+// parseChat reads the options of `brine-launch chat`, as internal/chat
+// passes them (chat.LaunchArgv).
+func parseChat(args []string) (chatFlags, error) {
+	var o chatFlags
 	fs := flag.NewFlagSet("chat", flag.ContinueOnError)
-	cli := fs.String("cli", "", "claude | codex | gemini | local")
-	thread := fs.String("thread", "", "conversation id (UUID)")
-	llmURL := fs.String("llm-url", "", "--cli local: Brine's model proxy")
-	model := fs.String("model", "", "--cli local: the model")
-	resume := fs.String("resume", "", "continue the conversation (Codex: its thread id)")
-	var files fileList
-	fs.Var(&files, "file", "a file attached to the message (repeatable); removed when the turn ends")
+	fs.StringVar(&o.cli, "cli", "", "claude | codex | gemini | local")
+	fs.StringVar(&o.thread, "thread", "", "conversation id (UUID)")
+	fs.StringVar(&o.llmURL, "llm-url", "", "--cli local: Brine's model proxy")
+	fs.StringVar(&o.model, "model", "", "--cli local: the model")
+	fs.StringVar(&o.resume, "resume", "", "continue the conversation (Codex: its thread id)")
+	fs.Var(&o.files, "file", "a file attached to the message (repeatable); removed when the turn ends")
 	if err := fs.Parse(args); err != nil {
+		return o, err
+	}
+	if fs.NArg() > 0 {
+		return o, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if !threadRe.MatchString(o.thread) {
+		return o, errors.New("bad --thread")
+	}
+	return o, nil
+}
+
+func chatCmd(args []string) error {
+	o, err := parseChat(args)
+	if err != nil {
 		return err
 	}
-	if !threadRe.MatchString(*thread) {
-		return errors.New("bad --thread")
-	}
+	cli, thread, llmURL, model, resume, files := &o.cli, &o.thread, &o.llmURL, &o.model, &o.resume, o.files
 	defer files.remove()
 	secrets, text, err := readChatInput(os.Stdin)
 	if err != nil {

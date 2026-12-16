@@ -122,6 +122,14 @@ func TestClip(t *testing.T) {
 type fakeMachine struct {
 	be      *fakeBackend
 	secrets map[string]string
+	mu      sync.Mutex
+	forgot  []string
+}
+
+func (f *fakeMachine) ForgetMachine(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgot = append(f.forgot, name)
 }
 
 func (f *fakeMachine) BrineMachine(context.Context) (store.Session, error) {
@@ -336,5 +344,30 @@ func TestSendFiles(t *testing.T) {
 	}
 	if _, err := s.Send(ctx, "", "", " "); err == nil {
 		t.Fatal("nothing to send accepted")
+	}
+}
+
+// Brine's machine runs a launcher older than the daemon: the reply says what
+// to do, and the machine is checked again before the next turn.
+func TestOldLauncher(t *testing.T) {
+	run := func(context.Context, string, []string, []string, io.Reader) (io.ReadCloser, func() (string, error), error) {
+		return io.NopCloser(strings.NewReader("")), func() (string, error) {
+			return "  -thread string\n    \tconversation id (UUID)\nbrine-launch: flag provided but not defined: -file\n", errors.New("exit status 2")
+		}, nil
+	}
+	s, _ := newService(t, run)
+	ctx := context.Background()
+	sent, err := s.Send(ctx, "", "", "look", session.FilesDir+"/0123abcd/shot.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, s, sent.Thread.ID)
+	_, msgs, _, _ := s.Thread(ctx, sent.Thread.ID)
+	if last := msgs[len(msgs)-1]; !strings.Contains(last.Error, "older brine-launch") || strings.Contains(last.Error, "-thread") {
+		t.Fatalf("reply %+v", last)
+	}
+	fm := s.M.(*fakeMachine)
+	if len(fm.forgot) != 1 || fm.forgot[0] != "brine-s-1" {
+		t.Fatalf("forgot %v", fm.forgot)
 	}
 }
