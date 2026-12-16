@@ -319,7 +319,7 @@ func viewerMayCall(r *http.Request) bool {
 	// A fit estimate is a question, not a change.
 	// A preview link: its handler refuses viewers unless the owner allowed them.
 	if strings.HasPrefix(p, "/api/v1/push/") || p == "/api/v1/auth/logout" || p == "/api/v1/local-ai/fit" ||
-		(strings.HasPrefix(p, "/api/v1/sessions/") && strings.HasSuffix(p, "/preview")) {
+		(r.Method == http.MethodPost && previewLink(p)) {
 		return true
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -329,6 +329,14 @@ func viewerMayCall(r *http.Request) bool {
 	// uses the GitHub sign-in: not for viewers.
 	return !strings.HasSuffix(p, "/sign-in") && !strings.HasPrefix(p, "/api/v1/mcp/") &&
 		!strings.HasPrefix(p, "/api/v1/github/")
+}
+
+// previewLink is exactly /api/v1/sessions/{id}/preview, not any path that
+// ends that way (a session or a terminal may be named "preview").
+func previewLink(p string) bool {
+	rest, ok := strings.CutPrefix(p, "/api/v1/sessions/")
+	id, tail, _ := strings.Cut(rest, "/")
+	return ok && id != "" && tail == "preview"
 }
 
 func secure(r *http.Request) bool {

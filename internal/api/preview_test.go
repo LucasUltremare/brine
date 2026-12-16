@@ -223,8 +223,18 @@ func TestViewerMayAskForPreview(t *testing.T) {
 	if !viewerMayCall(r) {
 		t.Error("view-only device cannot reach the preview handler (which applies the setting)")
 	}
-	r = httptest.NewRequest("POST", "http://127.0.0.1:7433/api/v1/sessions/x/stop", nil)
-	if viewerMayCall(r) {
-		t.Error("view-only device may stop a session")
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/api/v1/sessions/x/stop"},
+		// A session or a terminal named "preview".
+		{"DELETE", "/api/v1/sessions/preview"},
+		{"POST", "/api/v1/sessions/preview"},
+		{"DELETE", "/api/v1/sessions/x/shells/preview"},
+		{"POST", "/api/v1/sessions/x/shells/preview"},
+		{"DELETE", "/api/v1/sessions/x/preview"},
+		{"POST", "/api/v1/sessions//preview"},
+	} {
+		if viewerMayCall(httptest.NewRequest(c.method, "http://127.0.0.1:7433"+c.path, nil)) {
+			t.Errorf("view-only device may %s %s", c.method, c.path)
+		}
 	}
 }
