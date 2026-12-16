@@ -3,7 +3,7 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
-## Unreleased
+## 0.4.2 (2026-12-16)
 
 - **Create a GitHub repository from Brine**: **New repository** where you pick a GitHub
   repository, **Add project → New on GitHub**, or `brine project create NAME`. Choose which
