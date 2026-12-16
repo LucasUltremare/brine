@@ -17,3 +17,8 @@ notification_condition = "always"
 # Shell snapshots copy the environment (with the session's tokens) into
 # CODEX_HOME, which for a device sign-in is a folder on the host disk.
 shell_snapshot = false
+
+# The session's headless browser (brine-browser-mcp, see the Dockerfile).
+[mcp_servers.browser]
+command = "brine-browser-mcp"
+startup_timeout_sec = 30

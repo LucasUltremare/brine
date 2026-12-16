@@ -5,6 +5,13 @@ version is listed as unreleased.
 
 ## Unreleased
 
+- **A browser in every session.** Claude Code, Codex, Gemini CLI and the Antigravity CLI
+  have a headless browser as an MCP server named `browser`: they can open pages, test the web
+  app they are building (on its local dev server), take screenshots and read docs. It is
+  Playwright MCP driving Chrome's headless-only build (no GTK, no X, no Mesa); the session
+  image grows by about 270 MB (120 MB to download). A `browser` server of your own in a CLI's
+  settings takes its place. Screenshots go to `/tmp/playwright-mcp`, not into the project. The
+  Brine agent's chat does not get it.
 - Fixed: files and images attached in Brine's chat failed with
   `flag provided but not defined: -file` when Brine's machine had been created from an
   older session image (the machine outlives updates, and its `brine-launch` comes with the

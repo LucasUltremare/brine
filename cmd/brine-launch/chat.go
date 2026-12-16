@@ -103,7 +103,10 @@ func chatArgv(cli, thread, resume, mcpURL string) ([]string, error) {
 	case "codex":
 		opts := []string{"--json", "--skip-git-repo-check",
 			"-c", `sandbox_mode="read-only"`,
-			"-c", `approval_policy="never"`}
+			"-c", `approval_policy="never"`,
+			// The image's config gives every session a browser; the chat
+			// only talks and works through Brine's own tools.
+			"-c", "mcp_servers." + browserServer + ".enabled=false"}
 		if mcpURL != "" {
 			opts = append(opts,
 				"-c", "mcp_servers.brine.url="+strconv.Quote(mcpURL),
