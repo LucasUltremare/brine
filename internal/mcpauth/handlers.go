@@ -539,7 +539,6 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request) {
 	delete(s.codes, h) // single use, even when the rest is wrong
 	s.mu.Unlock()
 	bad := func(desc string) {
-		s.fail()
 		oauthErr(w, http.StatusBadRequest, "invalid_grant", desc)
 	}
 	switch {
@@ -577,12 +576,10 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	old := hash(f.Get("refresh_token"))
 	g, t, err := s.St.MCPTokenGrant(ctx, old, store.MCPRefresh, now)
 	if err != nil {
-		s.fail()
 		oauthErr(w, http.StatusBadRequest, "invalid_grant", "the refresh token is wrong, expired or revoked")
 		return
 	}
 	if f.Get("client_id") != g.ClientID {
-		s.fail()
 		oauthErr(w, http.StatusBadRequest, "invalid_grant", "the refresh token belongs to another client")
 		return
 	}

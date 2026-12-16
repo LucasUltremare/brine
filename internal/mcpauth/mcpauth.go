@@ -51,8 +51,12 @@ const (
 	limitWindow    = 10 * time.Minute
 	maxRegisterWin = 10 // registrations per window
 	maxRequestWin  = 10 // sign-ins started per window
-	maxFailWin     = 10 // wrong numbers, bad codes and PKCE failures per window
-	maxNameRunes   = 40
+	// Wrong numbers per window before new sign-ins wait. Only a device's
+	// choice counts: bad codes at the token endpoint do not (they are
+	// unguessable, and anyone reaching a public tunnel could send them to
+	// lock everyone out).
+	maxFailWin   = 10
+	maxNameRunes = 40
 )
 
 // Token prefixes (internal/redact knows them).
@@ -171,12 +175,6 @@ func (s *Server) audit(ctx context.Context, e store.AuditEntry) {
 	if s.Audit != nil {
 		s.Audit(context.WithoutCancel(ctx), e)
 	}
-}
-
-func (s *Server) fail() {
-	s.mu.Lock()
-	s.failures = append(s.failures, s.now())
-	s.mu.Unlock()
 }
 
 // ---------- helpers ----------

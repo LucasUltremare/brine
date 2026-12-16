@@ -638,6 +638,12 @@ func TestLimits(t *testing.T) {
 	if resp.StatusCode != 429 {
 		t.Fatalf("too many registrations: %d", resp.StatusCode)
 	}
+	// Garbage at the token endpoint does not lock anyone out.
+	e.advance(limitWindow + time.Second)
+	for range maxFailWin + 5 {
+		e.tokenReq(url.Values{"grant_type": {"authorization_code"}, "code": {"brine_mcpc_nope"}, "client_id": {client}})
+	}
+	e.start(client, "http://127.0.0.1:4000/cb")
 	// Wrong numbers lock new sign-ins for a while.
 	e.advance(limitWindow + time.Second)
 	for range maxFailWin {
