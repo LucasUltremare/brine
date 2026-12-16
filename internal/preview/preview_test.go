@@ -74,6 +74,14 @@ func (f *fakeRuntime) Command(container string, argv []string) (string, []string
 		if argv[1] == "ports" {
 			return sh(`echo '[]'`)
 		}
+	case "flood": // a replaced launcher that never stops writing
+		if argv[1] == "ports" {
+			return sh(`yes '[{"port":1}]'`)
+		}
+	case "manyports":
+		if argv[1] == "ports" {
+			return sh(`printf '['; for i in $(seq 1 200); do printf '{"port":%d,"process":"p\377x"},' $((i+1000)); done; printf '{"port":9}]'`)
+		}
 	case "fixed": // a fixed list, whatever this machine listens on
 		if argv[1] == "ports" {
 			return sh(`echo '[{"port":5173,"process":"node vite"},{"port":3000,"process":"node next"}]'`)
@@ -1096,5 +1104,24 @@ func TestFramingOnlyByUI(t *testing.T) {
 	check("enter", resp, body, false)
 	if strings.Contains(body, "style=") {
 		t.Error("inline style the page's CSP blocks")
+	}
+}
+
+// A launcher replaced inside the container answers `ports` without end: the
+// daemon keeps a bounded amount, stops it at once and reports a lost
+// connection; a long list is cut.
+func TestPortsOutputBounded(t *testing.T) {
+	h := newHarness(t, 1)
+	h.session("flood", store.StatusRunning, "flood")
+	h.session("many", store.StatusRunning, "manyports")
+	start := time.Now()
+	if in := info(t, h, "flood", Viewer{Owner: true}); in.State != StateLost {
+		t.Errorf("flood: %+v", in)
+	}
+	if d := time.Since(start); d > portsTimeout/2 {
+		t.Errorf("flood took %v: not stopped at the cap", d)
+	}
+	if in := info(t, h, "many", Viewer{Owner: true}); in.State != StateOK || len(in.Ports) != maxListeners {
+		t.Errorf("many: %s, %d ports", in.State, len(in.Ports))
 	}
 }

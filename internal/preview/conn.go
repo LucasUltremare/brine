@@ -92,6 +92,38 @@ func (l *limits) count(id string) int {
 	return l.per[id]
 }
 
+// What `brine-launch ports` may answer: code in the container can replace
+// the launcher, so the daemon reads a bounded amount.
+const (
+	maxPortsOutput = 64 << 10
+	maxListeners   = 64
+)
+
+// cappedBuffer keeps up to max bytes; past that, writes fail (ending the
+// copy from the process) and over is set.
+// Not an embedded bytes.Buffer: its ReadFrom would let io.Copy skip Write.
+type cappedBuffer struct {
+	b      bytes.Buffer
+	max    int
+	over   bool
+	onOver func()
+}
+
+var errTooMuch = errors.New("too much output")
+
+func (w *cappedBuffer) Write(p []byte) (int, error) {
+	if w.over || w.b.Len()+len(p) > w.max {
+		if !w.over && w.onOver != nil {
+			w.onOver()
+		}
+		w.over = true
+		return 0, errTooMuch
+	}
+	return w.b.Write(p)
+}
+
+func (w *cappedBuffer) Bytes() []byte { return w.b.Bytes() }
+
 // limitedBuffer keeps the first 4 KiB written (stderr of an exec).
 type limitedBuffer struct {
 	mu sync.Mutex
@@ -156,11 +188,16 @@ func (s *Service) listPorts(ctx context.Context, x store.Session) ([]Listener, e
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = env
-	var out bytes.Buffer
+	out := &cappedBuffer{max: maxPortsOutput, onOver: cancel}
 	stderr := &limitedBuffer{}
-	cmd.Stdout, cmd.Stderr = &out, stderr
+	cmd.Stdout, cmd.Stderr = out, stderr
 	cmd.Stdin = nil
 	err = cmd.Run()
+	if out.over {
+		// Not what brine-launch writes: something in the container
+		// replaced it. Nothing of it is kept.
+		return nil, stateErr(StateLost, 0)
+	}
 	if err != nil {
 		code := -1
 		var ee *exec.ExitError
@@ -179,10 +216,11 @@ func (s *Service) listPorts(ctx context.Context, x store.Session) ([]Listener, e
 	}
 	valid := ls[:0]
 	for _, l := range ls {
-		if validPort(l.Port) {
+		if validPort(l.Port) && len(valid) < maxListeners {
 			if len(l.Process) > 60 {
 				l.Process = l.Process[:60]
 			}
+			l.Process = strings.ToValidUTF8(l.Process, "")
 			valid = append(valid, l)
 		}
 	}
