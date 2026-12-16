@@ -23,6 +23,11 @@ version is listed as unreleased.
   set them, and a revoked device loses its open previews at once. View-only devices cannot
   open previews unless **Settings** allows it. When a preview port passes to another
   session, the browser storage the previous site left there is cleared.
+- A site in the preview gets only the cookies it set itself, not those of other sessions'
+  sites or of other services on the same address. Cookies a page makes only with
+  `document.cookie` do not reach its server. Browsers keep cookies per host, not per port,
+  so a site can still fill the host with cookies until older ones are dropped, Brine's
+  sign-in among them; over HTTPS (Tailscale) Brine's cookie is the last to go.
 
 ## 0.4.3 (2026-12-16)
 
