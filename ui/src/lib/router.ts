@@ -74,7 +74,8 @@ export type Route =
   | { name: "settings"; tab: SettingsTab }
   | { name: "welcome" }
   | { name: "pair" }
-  | { name: "auth" };
+  | { name: "auth" }
+  | { name: "connect" };
 
 export function match(path: string): Route {
   const seg = path.split("/").filter(Boolean).map(decodeURIComponent);
@@ -86,6 +87,8 @@ export function match(path: string): Route {
       return { name: "auth" };
     case "pair":
       return { name: "pair" };
+    case "connect":
+      return { name: "connect" };
     case "welcome":
       return { name: "welcome" };
     case "trash":

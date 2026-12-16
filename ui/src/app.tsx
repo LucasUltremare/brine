@@ -3,6 +3,7 @@ import { api, ApiError, setUnauthorizedHandler } from "./lib/api";
 import { feed } from "./lib/feed";
 import { match, usePath } from "./lib/router";
 import { AuthPage, PairPage, Splash } from "./pages/sign-in";
+import { ConnectPage } from "./pages/connect";
 import { SessionsPage } from "./pages/sessions";
 import { SettingsPage } from "./pages/settings";
 import { TrashPage } from "./pages/trash";
@@ -12,6 +13,7 @@ import { WelcomePage } from "./pages/welcome";
 import { BrineDock, BrinePage } from "./pages/brine";
 import { dock, useDock } from "./lib/brine-dock";
 import { ApprovalDock } from "./components/agent";
+import { ConnectRequests } from "./components/connect-requests";
 import { setMe, useReadOnly } from "./lib/me";
 import { useNotifications } from "./lib/notify";
 
@@ -47,7 +49,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (route.name === "auth") return;
+    // A CLI's sign-in page needs no session: it is for another computer's browser.
+    if (route.name === "auth" || route.name === "connect") return;
     api
       .check()
       .then((me) => {
@@ -79,6 +82,7 @@ export function App() {
 
   let page;
   if (route.name === "auth") page = <AuthPage onSignedIn={signedIn} />;
+  else if (route.name === "connect") page = <ConnectPage />;
   else if (auth === "checking") page = <Splash />;
   else if (auth === "out" || route.name === "pair") page = <PairPage onSignedIn={signedIn} />;
   else if (route.name === "terminal")
@@ -99,13 +103,14 @@ export function App() {
   return (
     <>
       {page}
-      {auth === "in" && route.name !== "auth" && route.name !== "pair" ? (
+      {auth === "in" && route.name !== "auth" && route.name !== "pair" && route.name !== "connect" ? (
         <>
           <Notifier />
           <ReadOnlyBanner />
           {docked && route.name !== "brine" ? <BrineDock onError={onError} /> : null}
           {/* Ask Brine shows them inside the conversation. */}
           {docked || route.name === "brine" ? null : <ApprovalDock onError={onError} />}
+          <ConnectRequests onError={onError} />
         </>
       ) : null}
       {error ? (
