@@ -1497,7 +1497,45 @@ function SaltbeTab({ onError }: { onError: (m: string) => void }) {
           </div>
         )}
       </section>
+      {st && (st.available || st.signed_in) ? <SaltbeUnlocks signedIn={st.signed_in} /> : null}
     </>
+  );
+}
+
+/** What the account is good for today, and what is still to come. Only list what exists as available. */
+function SaltbeUnlocks({ signedIn }: { signedIn: boolean }) {
+  const item = (icon: IconName, title: string, sub: string, ready: boolean) => (
+    <Row
+      icon={icon}
+      title={title}
+      sub={sub}
+      right={
+        ready ? (
+          signedIn ? (
+            <Icon name="check" size={16} className="c-green" />
+          ) : null
+        ) : (
+          <span className="chip">Soon</span>
+        )
+      }
+    />
+  );
+  return (
+    <section className="card p-5">
+      <p className="h3 mb-2">{signedIn ? "What your account gives you" : "What signing in unlocks"}</p>
+      {item("layers", "Your plan in Brine", "Your Saltbe plan shows here, next to your email.", true)}
+      {item(
+        "phone",
+        "Your connected devices",
+        "See where Brine is signed in, and disconnect any of them, on your Saltbe account page.",
+        true,
+      )}
+      {item("cloud", "Cloud environment", "Run Brine sessions on Saltbe’s servers instead of this computer.", false)}
+      {item("user", "Team", "Invite people to work with you.", false)}
+      <p className="sub mt-3 text-[12px]">
+        Sessions, projects, chat and access from your phone work without an account.
+      </p>
+    </section>
   );
 }
 
