@@ -3,7 +3,7 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
-## Unreleased
+## 0.5.0 (2026-12-16)
 
 - **Connect a CLI on another computer without SSH.** Claude Code, Codex or Gemini CLI on
   another computer add Brine by its HTTPS address (Tailscale or a Cloudflare Tunnel) with one
