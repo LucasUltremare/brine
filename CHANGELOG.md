@@ -3,7 +3,7 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
-## Unreleased
+## 0.4.3 (2026-12-16)
 
 - **New sessions start from the remote's latest code** when the project's folder is on the
   default branch and only behind it, without pressing Update. The folder itself does not
