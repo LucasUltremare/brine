@@ -39,10 +39,11 @@ func (g *GitHubRepos) script(ctx context.Context, mounts []env.Mount, timeout ti
 			return "", fmt.Errorf("bad release or file name %q", a)
 		}
 	}
-	if g.SignedIn == nil || !g.SignedIn(ctx) {
-		return "", ErrNotSignedIn
+	login, err := g.GitHub.dir(ctx, "", "")
+	if err != nil {
+		return "", err
 	}
-	r, err := g.run(ctx, mounts, append([]string{"sh", "-c", script, "sh", repo}, args...), timeout)
+	r, err := g.run(ctx, login, mounts, append([]string{"sh", "-c", script, "sh", repo}, args...), timeout)
 	if err != nil {
 		return "", err
 	}

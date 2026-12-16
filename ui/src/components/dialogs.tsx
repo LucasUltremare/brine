@@ -80,7 +80,7 @@ export function NewSessionSheet({
     setCloning(true);
     setError(null);
     api
-      .cloneRepo(repo.full_name)
+      .cloneRepo(repo.full_name, repo.account)
       .then((p) => start(p.name))
       .catch((err: Error) => {
         setError(err.message);

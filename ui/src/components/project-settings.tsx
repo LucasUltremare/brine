@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
+import { useAccounts } from "../lib/accounts";
 import { useAgentInfo } from "../lib/agent";
 import { api } from "../lib/api";
+import { githubAccounts, githubLabel } from "../lib/github";
 import { useFeed } from "../lib/feed";
 import { navigate } from "../lib/router";
 import { AGENT_PROJECT, plural, type Project } from "../lib/sessions";
@@ -23,6 +25,12 @@ export function ProjectSettingsSheet({
   const { sessions } = useFeed();
   const { info, set } = useAgentInfo();
   const tasks = useTasks();
+  const accounts = useAccounts();
+  const github = githubAccounts(accounts);
+  // What this project chose ("": the default account), which may be gone.
+  const chosen = accounts?.find((a) => a.id === "github")?.projects?.[p.id] ?? "";
+  const gone = !!chosen && !github.some((a) => a.id === chosen);
+  const standard = github.find((a) => a.default);
   const [name, setName] = useState(p.name);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState<"ask" | "busy" | null>(null);
@@ -103,6 +111,29 @@ export function ProjectSettingsSheet({
             </button>
           </div>
         </Field>
+        {own && (github.length > 1 || gone) ? (
+          <Field label="GitHub account" hint="Used to update this project, push its sessions and open pull requests.">
+            <select
+              className="field"
+              value={chosen}
+              onChange={(e) =>
+                void api.setProjectGitHub(p.id, e.target.value).catch((err: Error) => onError(err.message))
+              }
+            >
+              <option value="">{standard ? `Default (${githubLabel(standard)})` : "Default"}</option>
+              {github.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {githubLabel(a)}
+                </option>
+              ))}
+              {gone ? (
+                <option value={chosen} disabled>
+                  Disconnected account: choose another
+                </option>
+              ) : null}
+            </select>
+          </Field>
+        ) : null}
         {own ? <ProjectUpdate project={p} /> : null}
         {own && tasks.loaded && !tasks.unavailable ? (
           <div className="card p-3.5">

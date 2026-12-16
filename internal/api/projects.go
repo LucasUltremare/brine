@@ -58,7 +58,7 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	u, err := s.GitHub.UpdateProject(ctx, p.HostPath, req.Diverged)
+	u, err := s.GitHub.UpdateProject(ctx, p.ID, p.HostPath, req.Diverged)
 	if err != nil {
 		s.auditUser(ctx, who(r), "update_project", p.Name, "", "error")
 		// Either way the message is for the person: say it as it is.
@@ -106,6 +106,9 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
 	_ = s.M.Store().SetSetting(ctx, orch.SettingDefaultPush+p.ID, "")
 	if s.Tasks != nil {
 		_ = s.Tasks.SetPushDefault(ctx, p.ID, false)
+	}
+	if s.Accounts != nil {
+		_ = s.Accounts.SetGitHubProject(ctx, p.ID, "")
 	}
 	if s.Orch != nil {
 		s.Orch.Gate.Audit(ctx, store.AuditEntry{Actor: who(r), Action: "remove_project", Target: p.Name, Detail: p.HostPath, Outcome: "ok"})

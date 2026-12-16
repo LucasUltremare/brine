@@ -79,36 +79,40 @@ func (g *GitHubRepos) source(remote string) (url, safe string, mounts []env.Moun
 }
 
 // signInFor decides what follows when the computer's git could not read
-// remote: nil to try with the GitHub sign-in, else the error to show.
-func (g *GitHubRepos) signInFor(ctx context.Context, ok bool, hostErr error) error {
+// remote: the sign-in folder of project's GitHub account to try with, else
+// the error to show.
+func (g *GitHubRepos) signInFor(ctx context.Context, project string, ok bool, hostErr error) (string, error) {
+	if !ok {
+		return "", hostErr
+	}
+	login, err := g.GitHub.dir(ctx, project, "")
 	switch {
-	case !ok:
-		return hostErr
-	case g.SignedIn != nil && g.SignedIn(ctx):
-		return nil
+	case err == nil:
+		return login, nil
 	case noAccessRe.MatchString(hostErr.Error()):
-		return fmt.Errorf("%w. This repository is private or does not exist", ErrNotSignedIn)
+		return "", fmt.Errorf("%w. This repository is private or does not exist", err)
 	default:
-		return hostErr
+		return "", hostErr
 	}
 }
 
 func githubSays(out, errOut []byte) error {
 	msg := lastLines(strings.TrimSpace(string(errOut)+string(out)), 3)
 	if noAccessRe.MatchString(msg) {
-		return errors.New("the GitHub account connected to Brine cannot read this repository (Settings → Accounts → GitHub)")
+		return errors.New("the GitHub account this project uses cannot read this repository (choose another in the project's settings, or connect it under Settings → Accounts → GitHub)")
 	}
 	return fmt.Errorf("GitHub: %s", msg)
 }
 
-// ListHeads answers `git ls-remote --symref` for remote with the GitHub
-// sign-in, after the computer's own git failed with hostErr.
-func (g *GitHubRepos) ListHeads(ctx context.Context, remote string, hostErr error) (string, error) {
+// ListHeads answers `git ls-remote --symref` for project's remote with its
+// GitHub account, after the computer's own git failed with hostErr.
+func (g *GitHubRepos) ListHeads(ctx context.Context, project, remote string, hostErr error) (string, error) {
 	url, safe, mounts, ok := g.source(remote)
-	if err := g.signInFor(ctx, ok, hostErr); err != nil {
+	login, err := g.signInFor(ctx, project, ok, hostErr)
+	if err != nil {
 		return "", err
 	}
-	r, err := g.run(ctx, mounts, []string{"sh", "-c", headsScript, "sh", url, safe}, time.Minute)
+	r, err := g.run(ctx, login, mounts, []string{"sh", "-c", headsScript, "sh", url, safe}, time.Minute)
 	if err != nil {
 		return "", err
 	}
@@ -150,11 +154,11 @@ func folderGit(ctx context.Context, timeout time.Duration, dir string, args ...s
 
 var credentialsRe = regexp.MustCompile(`://[^/@\s]+@`)
 
-// UpdateProject brings the branch checked out in a project's folder up to
+// UpdateProject brings the branch checked out in dir, project's folder, up to
 // its remote. A folder with changes that are not committed stays as it is;
 // one with commits of its own follows how (see diverged.go). Sessions
 // already running keep their own copies; new ones start from the new code.
-func (g *GitHubRepos) UpdateProject(ctx context.Context, dir, how string) (ProjectUpdate, error) {
+func (g *GitHubRepos) UpdateProject(ctx context.Context, project, dir, how string) (ProjectUpdate, error) {
 	var u ProjectUpdate
 	no := func(format string, a ...any) (ProjectUpdate, error) {
 		return u, fmt.Errorf("%w: %s", ErrCannotUpdate, fmt.Sprintf(format, a...))
@@ -192,7 +196,7 @@ func (g *GitHubRepos) UpdateProject(ctx context.Context, dir, how string) (Proje
 	u.New = u.Old
 
 	tracking := "refs/remotes/origin/" + u.Branch
-	if err := g.fetchBranch(ctx, dir, remote, u.Branch, u.Old, tracking); err != nil {
+	if err := g.fetchBranch(ctx, project, dir, remote, u.Branch, u.Old, tracking); err != nil {
 		return u, err
 	}
 	head, err := folderGit(ctx, short, dir, "rev-parse", "--verify", tracking)
@@ -226,14 +230,15 @@ func (g *GitHubRepos) UpdateProject(ctx context.Context, dir, how string) (Proje
 
 // fetchBranch makes tracking in dir the remote's branch, fetching what is
 // missing. have is the commit dir is at.
-func (g *GitHubRepos) fetchBranch(ctx context.Context, dir, remote, branch, have, tracking string) error {
+func (g *GitHubRepos) fetchBranch(ctx context.Context, project, dir, remote, branch, have, tracking string) error {
 	spec := "+refs/heads/" + branch + ":" + tracking
 	_, hostErr := folderGit(ctx, 5*time.Minute, dir, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", spec)
 	if hostErr == nil {
 		return nil
 	}
 	url, safe, mounts, ok := g.source(remote)
-	if err := g.signInFor(ctx, ok, hostErr); err != nil {
+	login, err := g.signInFor(ctx, project, ok, hostErr)
+	if err != nil {
 		return err
 	}
 	// Next to the clones: a folder the container runtime can mount.
@@ -245,7 +250,7 @@ func (g *GitHubRepos) fetchBranch(ctx context.Context, dir, remote, branch, have
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	r, err := g.run(ctx, append(mounts, env.Mount{Source: tmp, Target: env.Workdir}),
+	r, err := g.run(ctx, login, append(mounts, env.Mount{Source: tmp, Target: env.Workdir}),
 		[]string{"sh", "-c", bundleScript, "sh", url, branch, have, safe}, 10*time.Minute)
 	if err != nil {
 		return err

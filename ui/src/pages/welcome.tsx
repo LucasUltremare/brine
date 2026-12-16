@@ -183,7 +183,7 @@ export function WelcomePage({ onError }: { onError: (m: string) => void }) {
       source === "folder" && path.trim()
         ? api.addProject(path.trim())
         : source === "github" && repo && !repo.project
-          ? api.cloneRepo(repo.full_name)
+          ? api.cloneRepo(repo.full_name, repo.account)
           : null;
     if (!add) {
       setStep(3);

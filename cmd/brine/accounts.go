@@ -21,6 +21,8 @@ const accountsUsage = `usage:
   brine accounts connect codex|github  sign in with a one-time code (ChatGPT / GitHub)
   brine accounts token claude          paste a token from ` + "`claude setup-token`" + `
   brine accounts key claude|codex|gemini|antigravity   paste an API key (Antigravity takes a Gemini API key)
+  brine accounts add github            connect one more GitHub account
+  brine accounts default github-ID     the GitHub account of projects that did not choose one
   brine accounts disconnect NAME
 Pasted values are read with the input hidden (or from stdin when piped).`
 
@@ -56,6 +58,19 @@ func accountsCmd(args []string) error {
 				}
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.ID, status, how, since)
+			if len(a.GitHub) < 2 {
+				continue
+			}
+			for _, g := range a.GitHub {
+				who := "@" + g.Login
+				if g.Login == "" {
+					who = "unknown user"
+				}
+				if g.Default {
+					who += " (default)"
+				}
+				fmt.Fprintf(tw, "  %s\tconnected\t%s\t%s\n", g.ID, who, g.ConnectedAt.Local().Format("2006-01-02"))
+			}
 		}
 		return tw.Flush()
 	case "token", "key":
@@ -69,10 +84,34 @@ func accountsCmd(args []string) error {
 			method, prompt = accounts.MethodToken, "Token"
 		}
 		return putSecret(c, id, method, prompt)
-	case "connect":
+	case "default":
 		id, err := one()
 		if err != nil {
 			return err
+		}
+		if err := c.do("PUT", "/api/v1/github/default", map[string]string{"account": id}, nil); err != nil {
+			return err
+		}
+		fmt.Println("default GitHub account:", id)
+	case "connect", "add":
+		id, err := one()
+		if err != nil {
+			return err
+		}
+		if sub == "add" {
+			if id != accounts.GitHubID {
+				return errors.New("only GitHub can have more than one account: brine accounts add github")
+			}
+			var list []accounts.Info
+			if err := c.do("GET", "/api/v1/accounts", nil, &list); err != nil {
+				return err
+			}
+			for _, a := range list {
+				if a.ID == accounts.GitHubID && a.Connected {
+					id = accounts.NewGitHubID()
+					fmt.Println("Approve it in a browser signed in to the other GitHub account (a private window works).")
+				}
+			}
 		}
 		if id == "gemini" || id == "antigravity" {
 			return fmt.Errorf("%s connects with a Gemini API key: brine accounts key %s", id, id)
@@ -111,7 +150,7 @@ func methodLabel(id, m string) string {
 	case accounts.MethodAPIKey:
 		return "API key"
 	case accounts.MethodDevice:
-		if id == "github" {
+		if accounts.IsGitHub(id) {
 			return "GitHub sign-in"
 		}
 		return "ChatGPT sign-in"

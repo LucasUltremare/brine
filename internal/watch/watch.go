@@ -130,9 +130,9 @@ type Watcher struct {
 	// Git runs git (nil: the real one); GitBin is its path (default "git").
 	Git    execx.Runner
 	GitBin string
-	// ReadRemote lists the branches of a remote that git could not read (err
-	// says why), or returns the error to show (nil: show err).
-	ReadRemote func(ctx context.Context, remote string, err error) (string, error)
+	// ReadRemote lists the branches of a project's remote that git could not
+	// read (err says why), or returns the error to show (nil: show err).
+	ReadRemote func(ctx context.Context, project, remote string, err error) (string, error)
 	// Publish sends an Update to the event hub (nil: nowhere).
 	Publish func(typ string, d any)
 	Log     *slog.Logger
@@ -394,7 +394,7 @@ func (w *Watcher) checkProject(ctx context.Context, p store.Project, sessionBran
 	ps.Remote = StripCredentials(strings.TrimSpace(url))
 	out, err := w.git(ctx, 60*time.Second, "-C", p.HostPath, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/*")
 	if err != nil && w.ReadRemote != nil {
-		out, err = w.ReadRemote(ctx, strings.TrimSpace(url), err)
+		out, err = w.ReadRemote(ctx, p.ID, strings.TrimSpace(url), err)
 	}
 	if err != nil {
 		ps.Error = StripCredentials(err.Error())

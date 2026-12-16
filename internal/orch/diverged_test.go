@@ -47,7 +47,7 @@ func TestDivergedAskAndMerge(t *testing.T) {
 	mine := w.commitIn(t, "mine.txt", "mine 2")
 	theirs := w.push(t, "b.txt", "theirs")
 
-	_, err := g.UpdateProject(ctx, w.folder, DivergedAsk)
+	_, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk)
 	var d *DivergedError
 	if !errors.As(err, &d) || !errors.Is(err, ErrCannotUpdate) {
 		t.Fatalf("ask: %v", err)
@@ -68,7 +68,7 @@ func TestDivergedAskAndMerge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	u, err := g.UpdateProject(ctx, w.folder, DivergedMerge)
+	u, err := g.UpdateProject(ctx, "", w.folder, DivergedMerge)
 	if err != nil || !u.Merged || u.Commits != 1 || u.Old != mine {
 		t.Fatalf("merge: %+v %v", u, err)
 	}
@@ -86,7 +86,7 @@ func TestDivergedAskAndMerge(t *testing.T) {
 	}
 	w.clean(t, g)
 	// Ahead of the remote now: nothing more to do.
-	if u, err := g.UpdateProject(ctx, w.folder, DivergedAsk); err != nil || u.Commits != 0 {
+	if u, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk); err != nil || u.Commits != 0 {
 		t.Fatalf("again: %+v %v", u, err)
 	}
 }
@@ -98,7 +98,7 @@ func TestDivergedConflictThenRemote(t *testing.T) {
 	mine := w.commitIn(t, "a.txt", "mine")
 	theirs := w.push(t, "a.txt", "theirs")
 
-	_, err := g.UpdateProject(ctx, w.folder, DivergedMerge)
+	_, err := g.UpdateProject(ctx, "", w.folder, DivergedMerge)
 	var d *DivergedError
 	if !errors.As(err, &d) || len(d.Conflicts) != 1 || d.Conflicts[0] != "a.txt" {
 		t.Fatalf("conflict: %v", err)
@@ -111,7 +111,7 @@ func TestDivergedConflictThenRemote(t *testing.T) {
 	// An edit that is not committed stops both choices.
 	write(t, filepath.Join(w.folder, "a.txt"), "editing")
 	for _, how := range []string{DivergedMerge, DivergedRemote} {
-		if _, err := g.UpdateProject(ctx, w.folder, how); !errors.Is(err, ErrCannotUpdate) || !strings.Contains(err.Error(), "not committed") {
+		if _, err := g.UpdateProject(ctx, "", w.folder, how); !errors.Is(err, ErrCannotUpdate) || !strings.Contains(err.Error(), "not committed") {
 			t.Fatalf("dirty, %s: %v", how, err)
 		}
 	}
@@ -120,7 +120,7 @@ func TestDivergedConflictThenRemote(t *testing.T) {
 	}
 	testGit(t, w.folder, "checkout", "-q", "a.txt")
 
-	u, err := g.UpdateProject(ctx, w.folder, DivergedRemote)
+	u, err := g.UpdateProject(ctx, "", w.folder, DivergedRemote)
 	if err != nil || u.Merged || u.New != theirs || read(t, filepath.Join(w.folder, "a.txt")) != "theirs" {
 		t.Fatalf("remote: %+v %v", u, err)
 	}
@@ -143,7 +143,7 @@ func TestDivergedKeepsUnknownFiles(t *testing.T) {
 		write(t, filepath.Join(w.folder, "local.txt"), "precious")
 		w.push(t, "local.txt", "theirs")
 		for _, how := range []string{DivergedMerge, DivergedRemote} {
-			if _, err := g.UpdateProject(ctx, w.folder, how); !errors.Is(err, ErrCannotUpdate) {
+			if _, err := g.UpdateProject(ctx, "", w.folder, how); !errors.Is(err, ErrCannotUpdate) {
 				t.Fatalf("ignored=%v %s: %v", ignored, how, err)
 			}
 			if read(t, filepath.Join(w.folder, "local.txt")) != "precious" || testGit(t, w.folder, "rev-parse", "HEAD") != mine {
@@ -165,7 +165,7 @@ func TestDivergedRewritten(t *testing.T) {
 	mine := w.commitIn(t, "mine.txt", "mine")
 	w.push(t, "b.txt", "first")
 	head := w.push(t, "mine.txt", "mine")
-	u, err := g.UpdateProject(ctx, w.folder, DivergedAsk)
+	u, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk)
 	if err != nil || u.New != head || u.Commits != 2 || u.Merged {
 		t.Fatalf("rewritten: %+v %v", u, err)
 	}
@@ -180,7 +180,7 @@ func TestDivergedRewritten(t *testing.T) {
 	w.push(t, "b.txt", "second") // so that the next one is another commit
 	w.push(t, "c.txt", "same")
 	var d *DivergedError
-	if _, err := g.UpdateProject(ctx, w.folder, DivergedAsk); !errors.As(err, &d) || d.Own != 2 {
+	if _, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk); !errors.As(err, &d) || d.Own != 2 {
 		t.Fatalf("partly rewritten: %v", err)
 	}
 }

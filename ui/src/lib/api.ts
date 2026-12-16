@@ -278,10 +278,22 @@ export interface GitHubRepo {
   default_branch?: string;
   pushed_at?: string;
   project?: string;
+  /** The GitHub account it was listed with, when one was asked for. */
+  account?: string;
 }
 
 export type AccountID = "claude" | "codex" | "gemini" | "antigravity" | "github";
 export type AccountMethod = "token" | "api_key" | "device";
+
+/** One connected GitHub account ("github", "github-1a2b3c4d"). */
+export interface GitHubAccount {
+  id: string;
+  /** The user name, once Brine asked GitHub for it. */
+  login?: string;
+  /** Used by the projects that did not choose an account. */
+  default: boolean;
+  connected_at: string;
+}
 
 /** One account card. The API never returns a token or key. */
 export interface Account {
@@ -297,6 +309,10 @@ export interface Account {
   model?: string;
   /** What model can be set to ("default" = the CLI's choice); Claude Code only. */
   models?: string[];
+  /** GitHub only: the accounts connected. */
+  github?: GitHubAccount[];
+  /** GitHub only: the account chosen by each project (by id) that chose one. */
+  projects?: Record<string, string>;
 }
 
 export type Autonomy = "ask" | "assist" | "autopilot";
@@ -411,10 +427,20 @@ export const api = {
   updateProject: (p: string, diverged?: "merge" | "remote") =>
     call<ProjectUpdate>("POST", `/api/v1/projects/${id(p)}/update`, { diverged }, 16 * 60_000),
   addProject: (path: string, name?: string) => call<Project>("POST", "/api/v1/projects", { path, name: name ?? "" }),
-  githubRepos: (refresh = false) =>
-    call<{ repos: GitHubRepo[] }>("GET", `/api/v1/github/repos${refresh ? "?refresh=1" : ""}`, undefined, 150_000),
+  githubRepos: (account: string, refresh = false) =>
+    call<{ repos: GitHubRepo[] }>(
+      "GET",
+      `/api/v1/github/repos?account=${encodeURIComponent(account)}${refresh ? "&refresh=1" : ""}`,
+      undefined,
+      150_000,
+    ),
+  setGitHubDefault: (account: string) => call<void>("PUT", "/api/v1/github/default", { account }),
+  /** The GitHub account of one project ("": the default one). */
+  setProjectGitHub: (project: string, account: string) =>
+    call<void>("PUT", `/api/v1/projects/${encodeURIComponent(project)}/github`, { account }),
   /** Clones owner/name (once) and makes it a project. A big repository takes minutes. */
-  cloneRepo: (repo: string) => call<Project>("POST", "/api/v1/github/clone", { repo }, 11 * 60_000),
+  cloneRepo: (repo: string, account?: string) =>
+    call<Project>("POST", "/api/v1/github/clone", { repo, account }, 11 * 60_000),
   /** model: the local model of a "local" session (local AI, beta). A local model is readied first, which can take a while. */
   createSession: (project: string, cli: CLI, name?: string, model?: string) =>
     call<{ session: Session }>(
@@ -462,7 +488,7 @@ export const api = {
   accounts: () => call<Account[]>("GET", "/api/v1/accounts"),
   connectAccount: (a: AccountID, method: AccountMethod, secret: string) =>
     call<Account>("PUT", `/api/v1/accounts/${a}`, { method, secret }, 20_000),
-  disconnectAccount: (a: AccountID) => call<void>("DELETE", `/api/v1/accounts/${a}`),
+  disconnectAccount: (a: string) => call<void>("DELETE", `/api/v1/accounts/${a}`),
   setAccountModel: (a: AccountID, model: string) => call<Account>("PUT", `/api/v1/accounts/${a}/model`, { model }),
   agent: () => call<AgentInfo>("GET", "/api/v1/agent"),
   setAutonomy: (mode: Autonomy) => call<AgentInfo>("PUT", "/api/v1/agent", { mode }),

@@ -103,6 +103,11 @@ pinned. Connect them in **Settings → Accounts**:
 | Antigravity | Google, in the sign-in terminal (`agy login --no-browser`), or a Gemini API key |
 | GitHub      | `gh auth login`, to list and clone your repositories and open pull requests     |
 
+More than one GitHub account can be connected (**Add account** on the GitHub card, or
+`brine accounts add github`). One is the default; each project can use another, chosen in its
+settings, for updates, pushes and pull requests. A repository cloned with an account keeps
+using it.
+
 Brine's own chat uses Claude Code, Codex or Gemini CLI, or (beta, experimental) Claude Code with
 a local model.
 

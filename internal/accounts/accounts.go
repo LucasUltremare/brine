@@ -118,8 +118,13 @@ var providers = []provider{
 }
 
 func find(id string) (provider, bool) {
+	want := id
+	if IsGitHub(id) { // one more GitHub sign-in, in a folder of its own
+		want = GitHubID
+	}
 	for _, p := range providers {
-		if p.id == id {
+		if p.id == want {
+			p.id = id
 			return p, true
 		}
 	}
@@ -140,6 +145,10 @@ type Info struct {
 	// choice), and Models what can be chosen. Only Claude Code has them.
 	Model  string   `json:"model,omitempty"`
 	Models []string `json:"models,omitempty"`
+	// GitHub only: the connected accounts, and the projects (by id) that
+	// use one of them by choice.
+	GitHub   []GitHubAccount   `json:"github,omitempty"`
+	Projects map[string]string `json:"projects,omitempty"`
 }
 
 // Config wires the manager.
@@ -202,6 +211,12 @@ func (m *Manager) info(ctx context.Context, p provider) Info {
 	m.mu.Lock()
 	_, in.SignInOpen = m.logins[p.id]
 	m.mu.Unlock()
+	if IsGitHub(p.id) {
+		if at, ok := m.signedIn(p); ok {
+			in.Connected, in.Method, in.ConnectedAt = true, MethodDevice, &at
+		}
+		return in
+	}
 	method := m.setting(ctx, key(p.id, "method"))
 	switch method {
 	case MethodDevice:
@@ -227,7 +242,8 @@ func (m *Manager) info(ctx context.Context, p provider) Info {
 func (m *Manager) List(ctx context.Context) []Info {
 	out := make([]Info, 0, len(providers))
 	for _, p := range providers {
-		out = append(out, m.info(ctx, p))
+		in, _ := m.Get(ctx, p.id)
+		out = append(out, in)
 	}
 	return out
 }
@@ -238,7 +254,15 @@ func (m *Manager) Get(ctx context.Context, id string) (Info, error) {
 	if !ok {
 		return Info{}, ErrNotFound
 	}
-	return m.info(ctx, p), nil
+	in := m.info(ctx, p)
+	if id == GitHubID {
+		// The card stands for every GitHub account.
+		in.GitHub, in.Projects = m.GitHubAccounts(ctx), m.githubProjects(ctx)
+		if !in.Connected && len(in.GitHub) > 0 {
+			in.Connected, in.Method, in.ConnectedAt = true, MethodDevice, &in.GitHub[0].ConnectedAt
+		}
+	}
+	return in, nil
 }
 
 // secretRe accepts what tokens and API keys are made of. Anything else
@@ -319,6 +343,15 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 	for _, f := range []string{"method", "fingerprint", "at"} {
 		_ = st.SetSetting(ctx, key(id, f), "")
 	}
+	if IsGitHub(id) {
+		_ = st.SetSetting(ctx, key(id, "login"), "")
+		if m.setting(ctx, settingGitHubDefault) == id {
+			_ = st.SetSetting(ctx, settingGitHubDefault, "")
+		}
+		if id != GitHubID {
+			_ = os.RemoveAll(m.Dir(id))
+		}
+	}
 	return nil
 }
 
@@ -326,7 +359,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 // (Codex), so connecting the account later works without a new session.
 func (m *Manager) Mounts(cli string) []env.Mount {
 	p, ok := find(cli)
-	if !ok || cli == "github" || p.mountAt == "" {
+	if !ok || IsGitHub(cli) || p.mountAt == "" {
 		return nil
 	}
 	if err := os.MkdirAll(m.Dir(p.id), 0o700); err != nil {
@@ -346,7 +379,7 @@ func (m *Manager) Connected(ctx context.Context, cli string) bool {
 func (m *Manager) Launch(ctx context.Context, cli string) (env.Launch, error) {
 	l := env.Launch{AuthMode: "none"}
 	p, ok := find(cli)
-	if !ok || cli == "github" {
+	if !ok || IsGitHub(cli) {
 		return l, nil
 	}
 	in := m.info(ctx, p)
@@ -374,6 +407,12 @@ func (m *Manager) LoginSpec(id string) (env.Spec, error) {
 	}
 	if len(p.loginCmd) == 0 {
 		return env.Spec{}, fmt.Errorf("%w: %s connects with an API key only", ErrInput, p.name)
+	}
+	if IsGitHub(id) {
+		list := m.GitHubAccounts(context.Background())
+		if len(list) >= maxGitHub && !slices.ContainsFunc(list, func(a GitHubAccount) bool { return a.ID == id }) {
+			return env.Spec{}, fmt.Errorf("%w: %d GitHub accounts are connected already; disconnect one first", ErrInput, len(list))
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -417,6 +456,9 @@ func (m *Manager) LoginDone(ctx context.Context, id string) Info {
 		_ = m.cfg.Store.SetSetting(ctx, key(id, "method"), MethodDevice)
 		_ = m.cfg.Store.SetSetting(ctx, key(id, "fingerprint"), "")
 		m.dropOthers(ctx, p, MethodDevice)
+	}
+	if IsGitHub(id) {
+		m.githubEnded(ctx, p)
 	}
 	return m.info(ctx, p)
 }

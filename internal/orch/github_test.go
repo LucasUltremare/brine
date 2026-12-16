@@ -86,24 +86,33 @@ func (f *ghFake) Remove(ctx context.Context, name string) error {
 	return f.fake.Remove(ctx, name)
 }
 
+// signIns stands for accounts.Manager.GitHubDir: "/gh/<project><account>".
+func signIns(on func() bool) GitHubDir {
+	return func(_ context.Context, project, account string) (string, error) {
+		if !on() {
+			return "", ErrNotSignedIn
+		}
+		return "/gh/" + project + account, nil
+	}
+}
+
 func newGitHubRepos(t *testing.T, signedIn bool) (*GitHubRepos, *ghFake) {
 	be := &ghFake{fake: &fake{state: map[string]env.Container{}, specs: map[string]env.Spec{}}}
 	g := &GitHubRepos{Backend: be, Image: "brine-base:dev", Instance: "i-test",
-		GitHubDir: t.TempDir(), Dir: t.TempDir(),
-		SignedIn: func(context.Context) bool { return signedIn }}
+		GitHub: signIns(func() bool { return signedIn }), Dir: t.TempDir()}
 	return g, be
 }
 
 func TestGitHubReposList(t *testing.T) {
 	ctx := context.Background()
 	g, _ := newGitHubRepos(t, false)
-	if _, err := g.List(ctx, false); !errors.Is(err, ErrNotSignedIn) {
+	if _, err := g.List(ctx, "", false); !errors.Is(err, ErrNotSignedIn) {
 		t.Fatalf("signed out: %v", err)
 	}
 
 	g, be := newGitHubRepos(t, true)
 	be.listOut = `{"full_name":"octo/a"}` + "\n" + `{"full_name":"octo/b","private":true}` + "\n"
-	rs, err := g.List(ctx, false)
+	rs, err := g.List(ctx, "", false)
 	if err != nil || len(rs) != 2 || rs[1].FullName != "octo/b" {
 		t.Fatalf("list: %v %+v", err, rs)
 	}
@@ -114,28 +123,44 @@ func TestGitHubReposList(t *testing.T) {
 	spec := be.specs[be.execs[0][0]]
 	mounted := false
 	for _, m := range spec.Mounts {
-		mounted = mounted || (m.Source == g.GitHubDir && m.Target == "/home/brine/.config/gh")
+		mounted = mounted || (m.Source == "/gh/" && m.Target == "/home/brine/.config/gh")
 	}
 	if !mounted || !spec.HomeTmpfs || len(be.removed) != 1 || be.removed[0] != spec.Name {
 		t.Errorf("spec %+v, removed %v", spec, be.removed)
 	}
 
-	if _, err := g.List(ctx, false); err != nil || len(be.execs) != 1 {
+	if _, err := g.List(ctx, "", false); err != nil || len(be.execs) != 1 {
 		t.Errorf("not cached: %v, %d execs", err, len(be.execs))
 	}
-	if _, err := g.List(ctx, true); err != nil || len(be.execs) != 2 {
+	if _, err := g.List(ctx, "", true); err != nil || len(be.execs) != 2 {
 		t.Errorf("refresh: %v, %d execs", err, len(be.execs))
+	}
+
+	// Another account: its own sign-in and its own cache.
+	be.listOut = `{"full_name":"work/c"}` + "\n"
+	if rs, err := g.List(ctx, "github-0a1b2c3d", false); err != nil || len(rs) != 1 || len(be.execs) != 3 {
+		t.Fatalf("other account: %v %+v", err, rs)
+	}
+	if m := be.specs[be.execs[2][0]].Mounts; len(m) != 1 || m[0].Source != "/gh/github-0a1b2c3d" {
+		t.Fatalf("other account's mounts: %+v", m)
+	}
+	if rs, _ := g.List(ctx, "", false); len(rs) != 2 {
+		t.Fatalf("the default account's list: %+v", rs)
+	}
+	be.listOut = "octocat\n"
+	if l, err := g.Login(ctx, "github-0a1b2c3d"); err != nil || l != "octocat" {
+		t.Fatalf("login: %q %v", l, err)
 	}
 }
 
 func TestGitHubReposClone(t *testing.T) {
 	ctx := context.Background()
 	g, be := newGitHubRepos(t, true)
-	if _, err := g.Clone(ctx, "octo/../x"); err == nil {
+	if _, err := g.Clone(ctx, "", "octo/../x"); err == nil {
 		t.Fatal("bad name accepted")
 	}
 
-	p, err := g.Clone(ctx, "Octo/Hello")
+	p, err := g.Clone(ctx, "", "Octo/Hello")
 	if err != nil || p != filepath.Join(g.Dir, "octo", "hello") {
 		t.Fatalf("clone: %q %v", p, err)
 	}
@@ -143,12 +168,12 @@ func TestGitHubReposClone(t *testing.T) {
 		t.Errorf("clone argv: %v", last)
 	}
 	n := len(be.execs)
-	if p2, err := g.Clone(ctx, "octo/hello"); err != nil || p2 != p || len(be.execs) != n {
+	if p2, err := g.Clone(ctx, "", "octo/hello"); err != nil || p2 != p || len(be.execs) != n {
 		t.Errorf("existing clone not reused: %q %v %d", p2, err, len(be.execs))
 	}
 
 	be.cloneErr = true
-	if _, err := g.Clone(ctx, "octo/missing"); err == nil || !strings.Contains(err.Error(), "repository not found") {
+	if _, err := g.Clone(ctx, "", "octo/missing"); err == nil || !strings.Contains(err.Error(), "repository not found") {
 		t.Fatalf("failed clone: %v", err)
 	}
 	if _, err := os.Stat(g.Path("octo/missing")); !os.IsNotExist(err) {
@@ -156,7 +181,7 @@ func TestGitHubReposClone(t *testing.T) {
 	}
 
 	g, _ = newGitHubRepos(t, false)
-	if _, err := g.Clone(ctx, "octo/hello"); !errors.Is(err, ErrNotSignedIn) {
+	if _, err := g.Clone(ctx, "", "octo/hello"); !errors.Is(err, ErrNotSignedIn) {
 		t.Errorf("signed out: %v", err)
 	}
 }
