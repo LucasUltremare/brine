@@ -25,6 +25,14 @@ func TestRemoteLine(t *testing.T) {
 		!strings.Contains(g, "allowPrivateNetwork:true") {
 		t.Fatalf("gemini on tailscale: %q", g)
 	}
+	// ui/src/lib/agent.test.ts expects this exact text too.
+	const geminiTS = "gemini mcp add --scope user --transport http brine https://b.ts.net/mcp && " +
+		`node -e "const p=require('path').join(require('os').homedir(),'.gemini','settings.json'),fs=require('fs'),` +
+		`s=JSON.parse(fs.readFileSync(p,'utf8'));s.mcpServers.brine.oauth={...s.mcpServers.brine.oauth,allowPrivateNetwork:true};` +
+		`fs.writeFileSync(p,JSON.stringify(s,null,2))"`
+	if got := remoteLine("gemini", "https://b.ts.net", true); got != geminiTS {
+		t.Fatalf("gemini line: %q", got)
+	}
 	if remoteLine("claude", b, true) != remoteLine("claude", b, false) {
 		t.Fatal("only Gemini needs the switch")
 	}
@@ -93,7 +101,9 @@ func TestMCPConnections(t *testing.T) {
 	if err := mcpConnections(do, &out); err != nil || !strings.Contains(out.String(), "m-1  Codex") {
 		t.Fatalf("list: %v %q", err, out.String())
 	}
-	off := func(_, _ string, _, o any) error { return json.Unmarshal([]byte(`{"enabled":false,"connections":[]}`), o) }
+	off := func(_, _ string, _, o any) error {
+		return json.Unmarshal([]byte(`{"enabled":false,"connections":[]}`), o)
+	}
 	if err := mcpConnections(off, &out); err == nil {
 		t.Fatal("off, and no error")
 	}
