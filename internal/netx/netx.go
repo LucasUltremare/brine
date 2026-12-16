@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -55,6 +56,36 @@ type Config struct {
 	SetHosts func([]string)
 	// Publish announces status changes (may be nil).
 	Publish func(typ string, data any)
+	// PreviewPorts are served by Preview on the LAN and Tailscale as well
+	// (sessions' web servers, internal/preview). Never through the tunnel.
+	PreviewPorts []int
+	Preview      http.Handler
+}
+
+// listenPreviews opens the preview ports on host (an address, or "" for a
+// tsnet listener made by listen). Ports that fail are skipped and logged.
+func (m *Manager) listenPreviews(listen func(port int) (net.Listener, error)) []*http.Server {
+	if m.cfg.Preview == nil {
+		return nil
+	}
+	var out []*http.Server
+	for _, p := range m.cfg.PreviewPorts {
+		ln, err := listen(p)
+		if err != nil {
+			m.cfg.Log.Warn("preview port", "port", p, "err", err)
+			continue
+		}
+		srv := newServer(m.cfg.Preview)
+		go func() { _ = srv.Serve(ln) }()
+		out = append(out, srv)
+	}
+	return out
+}
+
+func closeAll(srvs []*http.Server) {
+	for _, s := range srvs {
+		_ = s.Close()
+	}
 }
 
 // Manager owns the optional listeners.

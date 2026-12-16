@@ -169,3 +169,22 @@ func TestValidHostname(t *testing.T) {
 		}
 	}
 }
+
+func TestListenPreviews(t *testing.T) {
+	m := New(Config{PreviewPorts: []int{1, 2, 3}, Preview: http.NotFoundHandler()})
+	var asked []int
+	srvs := m.listenPreviews(func(port int) (net.Listener, error) {
+		asked = append(asked, port)
+		if port == 2 {
+			return nil, errors.New("in use")
+		}
+		return net.Listen("tcp", "127.0.0.1:0")
+	})
+	defer closeAll(srvs)
+	if len(asked) != 3 || len(srvs) != 2 {
+		t.Fatalf("asked %v, serving %d", asked, len(srvs))
+	}
+	if New(Config{PreviewPorts: []int{1}}).listenPreviews(nil) != nil {
+		t.Fatal("listened without a preview handler")
+	}
+}
