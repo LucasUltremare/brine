@@ -145,7 +145,7 @@ func (s *Server) openPreview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if s.Orch != nil {
+	if s.Orch != nil && s.Preview.ShouldAudit(x.ID, req.Port, s.previewViewer(r)) {
 		s.Orch.Gate.Audit(r.Context(), store.AuditEntry{Actor: who(r), Action: "open_preview", Target: x.Name,
 			Detail: "port " + strconv.Itoa(req.Port), Outcome: "ok"})
 	}

@@ -26,6 +26,11 @@ const (
 	identityCache = time.Second
 	// maxPending bounds unopened links (each lives a minute).
 	maxPending = 256
+	// maxPendingPerViewer: past it, a device's oldest unopened link goes,
+	// so one device (or a site in its frame) cannot take every slot.
+	maxPendingPerViewer = 8
+	// auditEvery: one audit entry per device, session and port this often.
+	auditEvery = 10 * time.Minute
 )
 
 // EnterPath trades a link's token for the preview cookie.
@@ -107,6 +112,7 @@ func (s *Service) Issue(ctx context.Context, id string, port int, v Viewer, uiOr
 	}
 	token := randomToken()
 	s.mu.Lock()
+	s.dropOldestPending(v.key())
 	if len(s.tokens) >= maxPending {
 		s.mu.Unlock()
 		return "", stateErr(StateBusy, port)
@@ -120,6 +126,38 @@ func (s *Service) Issue(ctx context.Context, id string, port int, v Viewer, uiOr
 	link := url.URL{Scheme: u.Scheme, Host: net.JoinHostPort(host, itoa(pport)), Path: EnterPath,
 		RawQuery: url.Values{"t": {token}}.Encode()}
 	return link.String(), nil
+}
+
+// dropOldestPending keeps a viewer under maxPendingPerViewer unopened links
+// once one more is added. Called with s.mu held.
+func (s *Service) dropOldestPending(viewer string) {
+	n, oldest, oldestExp := 0, "", time.Time{}
+	for k, p := range s.tokens {
+		if p.viewer != viewer {
+			continue
+		}
+		n++
+		if oldest == "" || p.exp.Before(oldestExp) {
+			oldest, oldestExp = k, p.exp
+		}
+	}
+	if n >= maxPendingPerViewer {
+		delete(s.tokens, oldest)
+	}
+}
+
+// ShouldAudit reports whether opening this preview goes in the audit log:
+// once per device, session and port every auditEvery, not every new link.
+func (s *Service) ShouldAudit(id string, port int, v Viewer) bool {
+	k := v.key() + "\x00" + id + "\x00" + itoa(port)
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.audited[k]; ok && now.Sub(t) < auditEvery {
+		return false
+	}
+	s.audited[k] = now
+	return true
 }
 
 // cleanPath keeps a path on the preview's own origin.

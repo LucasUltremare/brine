@@ -1125,3 +1125,43 @@ func TestPortsOutputBounded(t *testing.T) {
 		t.Errorf("many: %s, %d ports", in.State, len(in.Ports))
 	}
 }
+
+// A device that asks for links in a loop (or a site in its frame that makes
+// the UI do so) keeps a few, and never takes the others' slots.
+func TestPendingLinksPerDevice(t *testing.T) {
+	h := newHarness(t, 1)
+	h.session("s1", store.StatusRunning, "ok")
+	port := site(t)
+	ctx := context.Background()
+	dev := Viewer{DeviceID: "d1"}
+	var first, last string
+	for i := range maxPending + 50 {
+		link, err := h.s.Issue(ctx, "s1", port, dev, "http://127.0.0.1:7433", "/")
+		if err != nil {
+			t.Fatalf("link %d: %v", i, err)
+		}
+		if i == 0 {
+			first = link
+		}
+		last = link
+	}
+	h.s.mu.Lock()
+	n := len(h.s.tokens)
+	h.s.mu.Unlock()
+	if n != maxPendingPerViewer {
+		t.Errorf("%d pending links for one device", n)
+	}
+	if _, err := h.s.Issue(ctx, "s1", port, Viewer{Owner: true}, "http://127.0.0.1:7433", "/"); err != nil {
+		t.Errorf("another device: %v", err)
+	}
+	c := h.browser("dev1")
+	if resp, _ := get(t, c, first); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("the oldest link still opens: %d", resp.StatusCode)
+	}
+	if resp, _ := get(t, c, last); resp.StatusCode != http.StatusOK {
+		t.Errorf("the newest link: %d", resp.StatusCode)
+	}
+	if !h.s.ShouldAudit("s1", port, dev) || h.s.ShouldAudit("s1", port, dev) || !h.s.ShouldAudit("s1", port+1, dev) {
+		t.Error("audit: once per device, session and port")
+	}
+}

@@ -126,6 +126,7 @@ type Service struct {
 	transports map[string]*http.Transport
 	portsCache map[string]cachedPorts
 	ids        map[string]idCache
+	audited    map[string]time.Time
 	oldImage   sync.Map // container name -> true
 
 	stop chan struct{}
@@ -144,7 +145,8 @@ func New(cfg Config) *Service {
 	}
 	s := &Service{cfg: cfg, pool: newPool(cfg.Ports), tokens: map[string]*pending{}, grants: map[string]*grant{},
 		transports: map[string]*http.Transport{}, portsCache: map[string]cachedPorts{}, ids: map[string]idCache{},
-		stop: make(chan struct{})}
+		audited: map[string]time.Time{},
+		stop:    make(chan struct{})}
 	go s.janitor()
 	return s
 }
@@ -201,6 +203,11 @@ func (s *Service) sweep(ctx context.Context, now time.Time) {
 	ids := make([]string, 0, len(s.transports))
 	for id := range s.transports {
 		ids = append(ids, id)
+	}
+	for k, t := range s.audited {
+		if now.Sub(t) > auditEvery {
+			delete(s.audited, k)
+		}
 	}
 	for k, c := range s.ids {
 		if now.Sub(c.at) > identityCache {
