@@ -11,6 +11,8 @@
 //	brine-launch event SOURCE [JSON]        called by CLI hooks: record whether the
 //	                                        CLI is working, waiting or done
 //	brine-launch protocol                   print the protocol this launcher speaks
+//	brine-launch ports                      list the ports a web server listens on (JSON)
+//	brine-launch dial --port N              join stdin/stdout to a port on loopback
 //
 // Only the Go standard library is used, so the binary is static and tiny.
 package main
@@ -95,6 +97,10 @@ func main() {
 	case "protocol":
 		fmt.Println(protocol)
 		return
+	case "ports":
+		err = portsCmd(os.Stdout)
+	case "dial":
+		err = dialCmd(os.Args[2:], os.Stdin, os.Stdout)
 	case "event":
 		// Hooks must never break the CLI: always exit 0, print nothing.
 		eventCmd(os.Args[2:], os.Stdin)
@@ -104,12 +110,16 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "brine-launch:", err)
+		var ee *exitError
+		if errors.As(err, &ee) {
+			os.Exit(ee.code)
+		}
 		os.Exit(1)
 	}
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: brine-launch init | start --cli NAME | wait-output [--timeout D] | capture [--lines N] | chat --cli NAME --thread ID [--file PATH]... | chat-stop --thread ID | protocol")
+	fmt.Fprintln(os.Stderr, "usage: brine-launch init | start --cli NAME | wait-output [--timeout D] | capture [--lines N] | chat --cli NAME --thread ID [--file PATH]... | chat-stop --thread ID | protocol | ports | dial --port N")
 	os.Exit(2)
 }
 
