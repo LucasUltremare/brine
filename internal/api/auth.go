@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/LucasUltremare/brine/internal/mcpauth"
 	"github.com/LucasUltremare/brine/internal/store"
 )
 
@@ -72,6 +73,9 @@ type Auth struct {
 	// Instance is a random id per daemon run, answered by the public ping so
 	// a tunnel test can tell this daemon apart from another one.
 	Instance string
+	// MCP serves /mcp, /oauth/ and /.well-known/ for CLIs on other
+	// computers (internal/mcpauth). Nil: those paths answer 404.
+	MCP http.Handler
 
 	hosts atomic.Pointer[map[string]bool] // extra Host values (LAN, Tailscale, tunnel)
 
@@ -245,6 +249,16 @@ func (a *Auth) Wrap(api, ui http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Cache-Control", "no-store")
 
+		// Never the UI here: these carry their own (OAuth) credentials,
+		// and no cookie or device token works on them.
+		if mcpauth.Handles(r.URL.Path) {
+			if a.MCP == nil {
+				http.NotFound(w, r)
+				return
+			}
+			a.MCP.ServeHTTP(w, r)
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			h.Del("Cache-Control")
 			ui.ServeHTTP(w, r)
