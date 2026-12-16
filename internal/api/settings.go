@@ -56,6 +56,8 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"host_setup":  s.M.HostSetup(r.Context()),
 		"memory":      s.memorySettings(r.Context()),
 		"watch":       s.watchSettings(r.Context()),
+		// View-only devices may open session previews (off by default).
+		"preview_viewers": PreviewViewers(r.Context(), s.M.Store()),
 	})
 }
 
@@ -66,6 +68,8 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 		HostSetup  *bool                `json:"host_setup"`
 		Memory     *memorySettingsPatch `json:"memory"`
 		Watch      *watch.Patch         `json:"watch"`
+		// PreviewViewers: view-only devices may open session previews.
+		PreviewViewers *bool `json:"preview_viewers"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, err)
@@ -98,6 +102,15 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.Orch != nil {
 			s.Orch.Gate.Audit(r.Context(), store.AuditEntry{Actor: who(r), Action: "set_host_setup", Detail: strconv.FormatBool(*v), Outcome: "ok"})
+		}
+	}
+	if v := req.PreviewViewers; v != nil {
+		if err := s.M.Store().SetSetting(r.Context(), SettingPreviewViewers, strconv.FormatBool(*v)); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if s.Orch != nil {
+			s.Orch.Gate.Audit(r.Context(), store.AuditEntry{Actor: who(r), Action: "set_preview_viewers", Detail: strconv.FormatBool(*v), Outcome: "ok"})
 		}
 	}
 	if req.Memory != nil {
