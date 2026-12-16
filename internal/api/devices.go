@@ -156,6 +156,6 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
 		_ = s.Auth.Revoke(r.Context(), id.DeviceID)
 		s.Push.ForgetDevice(r.Context(), id.DeviceID)
 	}
-	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secure(r)})
+	clearAuthCookies(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }

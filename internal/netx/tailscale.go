@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,7 @@ type tailnet struct {
 	st     TailscaleStatus
 
 	httpSrv *http.Server
+	preview []*http.Server
 	tlsMode bool
 }
 
@@ -160,6 +162,8 @@ func (t *tailnet) listen(srv *tsnet.Server, https bool) error {
 		_ = t.httpSrv.Close()
 		t.httpSrv = nil
 	}
+	closeAll(t.preview)
+	t.preview = nil
 	var ln net.Listener
 	var err error
 	if https {
@@ -173,6 +177,13 @@ func (t *tailnet) listen(srv *tsnet.Server, https bool) error {
 	hs := newServer(t.m.cfg.Handler)
 	go func() { _ = hs.Serve(ln) }()
 	t.httpSrv, t.tlsMode = hs, https
+	// Previews on their own ports, with HTTPS too when the tailnet has it.
+	t.preview = t.m.listenPreviews(func(port int) (net.Listener, error) {
+		if https {
+			return srv.ListenTLS("tcp", ":"+strconv.Itoa(port))
+		}
+		return srv.Listen("tcp", ":"+strconv.Itoa(port))
+	})
 	return nil
 }
 
@@ -180,8 +191,8 @@ func (t *tailnet) listen(srv *tsnet.Server, https bool) error {
 // deletes its state, so the next start asks for a new login.
 func (t *tailnet) stop(logout bool) {
 	t.mu.Lock()
-	srv, cancel, done, hs := t.srv, t.cancel, t.done, t.httpSrv
-	t.srv, t.cancel, t.httpSrv = nil, nil, nil
+	srv, cancel, done, hs, pv := t.srv, t.cancel, t.done, t.httpSrv, t.preview
+	t.srv, t.cancel, t.httpSrv, t.preview = nil, nil, nil, nil
 	t.st = TailscaleStatus{State: "off"}
 	t.mu.Unlock()
 	if srv == nil {
@@ -202,6 +213,7 @@ func (t *tailnet) stop(logout bool) {
 	if hs != nil {
 		_ = hs.Close()
 	}
+	closeAll(pv)
 	_ = srv.Close()
 	if logout {
 		_ = os.RemoveAll(t.dir())

@@ -1062,6 +1062,27 @@ function StorageTab({ onError }: { onError: (m: string) => void }) {
           }
         />
         <Row
+          icon="eye"
+          title="Watching devices can open previews"
+          sub={
+            s.preview_viewers
+              ? "View-only devices can open a session's preview. Clicking in a site can change its data."
+              : "View-only devices cannot open a session's preview, since clicking in a site can change its data."
+          }
+          right={
+            <Switch
+              on={s.preview_viewers === true}
+              label="Watching devices can open previews"
+              onChange={(v) =>
+                void api
+                  .setPreviewViewers(v)
+                  .then(setS)
+                  .catch((e: Error) => onError(e.message))
+              }
+            />
+          }
+        />
+        <Row
           icon="layers"
           title="Session limit"
           sub={`At most ${s.max_active} sessions run or start at once. Set with brine up --max.`}

@@ -38,7 +38,8 @@ import { Meter, StatusChip } from "../components/status";
 import { MenuButton, type MenuItem } from "../components/menu";
 import { AskBrineButton } from "../components/shell";
 import { dock, useDock } from "../lib/brine-dock";
-import { isShellId, MAIN_TAB, resolveTab, shellLabel, tabAfterClose } from "../lib/shells";
+import { isShellId, MAIN_TAB, PREVIEW_TAB, resolveTab, shellLabel, tabAfterClose } from "../lib/shells";
+import { PreviewBoundary, PreviewPane } from "../components/preview";
 
 /** The terminal palette follows the theme's terminal background. */
 type Conn = "connecting" | "live" | "reconnecting" | "ended";
@@ -129,7 +130,7 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
   // `exit` in a shell ends its tmux session: drop the tab instead of leaving a dead one.
   const { active: activeTab, forget } = shellTabs;
   useEffect(() => {
-    if (term.conn === "ended" && activeTab !== MAIN_TAB) forget(activeTab);
+    if (term.conn === "ended" && isShellId(activeTab)) forget(activeTab);
   }, [term.conn, activeTab, forget]);
   const act = (a: "pause" | "stop") => {
     if (session) api.action(session.id, a).catch((e: Error) => onError(e.message));
@@ -268,7 +269,12 @@ export function TerminalPage({ name, onError }: { name: string; onError: (m: str
           {session ? <MenuButton label="Session actions" items={menu} /> : null}
         </header>
         {session?.status === "running" ? <ShellTabs session={session} tabs={shellTabs} /> : null}
-        {session?.status === "running" ? (
+        {session?.status === "running" && shellTabs.active === PREVIEW_TAB ? (
+          // A failing preview never takes the terminal or this page with it.
+          <PreviewBoundary key={session.id}>
+            <PreviewPane session={session} onError={onError} />
+          </PreviewBoundary>
+        ) : session?.status === "running" ? (
           <TerminalView
             key={`${session.id}/${shellTabs.active}`}
             session={session}
@@ -417,7 +423,6 @@ function useShells(session: Session | undefined, onError: (m: string) => void): 
 /** Tabs above the terminal: the CLI first, then the shells opened next to it. */
 function ShellTabs({ session, tabs }: { session: Session; tabs: ShellTabsState }) {
   const readOnly = useReadOnly();
-  if (!tabs.shells.length && readOnly) return null;
   const tab = (id: string, label: string, icon: ReactNode, closable: boolean) => (
     <div
       key={id}
@@ -455,6 +460,7 @@ function ShellTabs({ session, tabs }: { session: Session; tabs: ShellTabsState }
     <div className="tabs shrink-0" role="tablist" aria-label="Terminals">
       {tab(MAIN_TAB, session.cli, <CliCube cli={session.cli} status={session.status} size={14} />, false)}
       {tabs.shells.map((id) => tab(id, shellLabel(id), <Icon name="term" size={14} />, true))}
+      {tab(PREVIEW_TAB, "Preview", <Icon name="monitor" size={14} />, false)}
       {!readOnly ? (
         <button
           type="button"

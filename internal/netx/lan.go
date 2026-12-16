@@ -26,6 +26,7 @@ type lan struct {
 	mu      sync.Mutex
 	on      bool
 	servers map[string]*http.Server
+	preview map[string][]*http.Server // ip -> preview port servers
 	err     string
 	quit    chan struct{}
 }
@@ -37,6 +38,7 @@ func (l *lan) start() error {
 		return nil
 	}
 	l.on, l.servers, l.quit = true, map[string]*http.Server{}, make(chan struct{})
+	l.preview = map[string][]*http.Server{}
 	quit := l.quit
 	l.mu.Unlock()
 	if !l.refresh() && len(l.addresses()) == 0 {
@@ -84,12 +86,17 @@ func (l *lan) refresh() bool {
 		srv := newServer(l.m.cfg.Handler)
 		go func() { _ = srv.Serve(ln) }()
 		l.servers[ip] = srv
+		l.preview[ip] = l.m.listenPreviews(func(port int) (net.Listener, error) {
+			return net.Listen("tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+		})
 		l.err = ""
 		changed = true
 	}
 	for ip, srv := range l.servers {
 		if !want[ip] {
 			_ = srv.Close()
+			closeAll(l.preview[ip])
+			delete(l.preview, ip)
 			delete(l.servers, ip)
 			changed = true
 		}
@@ -109,6 +116,8 @@ func (l *lan) stop() {
 		_ = srv.Shutdown(ctx)
 		cancel()
 		_ = srv.Close() // hijacked WebSockets are not closed by Shutdown
+		closeAll(l.preview[ip])
+		delete(l.preview, ip)
 		delete(l.servers, ip)
 	}
 	l.on, l.err = false, ""

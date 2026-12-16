@@ -25,11 +25,19 @@ func Built() bool {
 
 // Handler serves static files with an SPA fallback to index.html.
 // Hashed assets are cached for a year; everything else is revalidated.
-func Handler() http.Handler {
+func Handler() http.Handler { return HandlerFrames(nil) }
+
+// HandlerFrames is Handler whose pages may frame the origins frames returns
+// for the request (a session's preview); nil frames nothing.
+func HandlerFrames(frames func(r *http.Request) []string) http.Handler {
 	sub, _ := fs.Sub(files, "ui")
 	fileServer := http.FileServerFS(sub)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		setCSP(w, r)
+		var allowed []string
+		if frames != nil {
+			allowed = frames(r)
+		}
+		setCSP(w, r, allowed)
 		if !Built() {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Write([]byte(notBuilt))
@@ -57,8 +65,12 @@ func Handler() http.Handler {
 	})
 }
 
-func setCSP(w http.ResponseWriter, r *http.Request) {
+func setCSP(w http.ResponseWriter, r *http.Request, frames []string) {
 	host := r.Host
+	frameSrc := "frame-src 'none'"
+	if len(frames) > 0 {
+		frameSrc = "frame-src " + strings.Join(frames, " ")
+	}
 	w.Header().Set("Content-Security-Policy", strings.Join([]string{
 		"default-src 'self'",
 		"script-src 'self'",
@@ -68,6 +80,7 @@ func setCSP(w http.ResponseWriter, r *http.Request) {
 		"connect-src 'self' ws://" + host + " wss://" + host,
 		"manifest-src 'self'",
 		"worker-src 'self'",
+		frameSrc,
 		"base-uri 'none'",
 		"form-action 'self'",
 		"frame-ancestors 'none'",

@@ -16,6 +16,29 @@ version is listed as unreleased.
   nothing else, and view-only devices can neither see nor approve a request. The SSH line,
   which never worked through Brine's own Tailscale node, is gone from Settings; SSH is still
   documented as an alternative.
+- **Preview a session's web server next to its terminal.** A **Preview** tab shows the site
+  of a dev server running in the session (Vite, Next.js, anything on HTTP), with hot reload,
+  WebSockets and server-sent events. Choose the port when several listen, switch between
+  phone and desktop width, reload, or open it in a new tab. When there is nothing to show
+  (no server yet, a server still starting, a paused session, a restarting container, a site
+  that refuses to be framed, a session from an older image) the tab says what to do and
+  retries by itself; the terminal is never affected.
+- Each session's site gets an origin of its own, a port from 7440 up (`--preview-ports`
+  sets the first, `off` disables it), on this computer, the local network and Tailscale
+  (with HTTPS when the tailnet has it). Not through Cloudflare Tunnel, which publishes a
+  single address for Brine; the tab says so. Nothing is published from the container:
+  every connection goes through the runtime's `exec`.
+- A preview opens only through a one-minute, single-use link bound to the session, the port
+  and the device. Brine's sign-in cookie alone never opens one, one session's site cannot
+  reach another's preview or Brine's API, the site never sees Brine's cookies and cannot
+  set them, and a revoked device loses its open previews at once. View-only devices cannot
+  open previews unless **Settings** allows it. When a preview port passes to another
+  session, the browser storage the previous site left there is cleared.
+- A site in the preview gets only the cookies it set itself, not those of other sessions'
+  sites or of other services on the same address. Cookies a page makes only with
+  `document.cookie` do not reach its server. Browsers keep cookies per host, not per port,
+  so a site can still fill the host with cookies until older ones are dropped, Brine's
+  sign-in among them; over HTTPS (Tailscale) Brine's cookie is the last to go.
 
 ## 0.4.3 (2026-12-16)
 

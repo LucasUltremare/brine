@@ -27,6 +27,7 @@ import (
 	"github.com/LucasUltremare/brine/internal/netx"
 	"github.com/LucasUltremare/brine/internal/notify"
 	"github.com/LucasUltremare/brine/internal/orch"
+	"github.com/LucasUltremare/brine/internal/preview"
 	"github.com/LucasUltremare/brine/internal/session"
 	"github.com/LucasUltremare/brine/internal/store"
 	"github.com/LucasUltremare/brine/internal/tasks"
@@ -81,6 +82,8 @@ type Server struct {
 	LocalAI *localai.Service
 	// Remote connects CLIs on other computers over OAuth (nil: --mcp-listen off).
 	Remote *mcpauth.Server
+	// Preview shows a session's web server (nil: not available).
+	Preview *preview.Service
 
 	viewers viewers
 }
@@ -126,6 +129,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/sessions/{id}/term", s.terminal)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/files", s.addSessionFile)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/shells", s.listShells)
+	mux.HandleFunc("GET /api/v1/sessions/{id}/preview", s.getPreview)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/preview", s.openPreview)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/shells", s.openShell)
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}/shells/{shell}", s.closeShell)
 	mux.HandleFunc("GET /api/v1/events", s.eventsWS)

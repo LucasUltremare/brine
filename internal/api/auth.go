@@ -33,8 +33,11 @@ import (
 //     Only their SHA-256 is stored, and a revoked device is cut off at once,
 //     open terminals included.
 
-// CookieName holds the credential in the browser.
+// CookieName holds the credential in the browser. Over HTTPS it is
+// hostCookie instead, which only this exact origin can set.
 const CookieName = "brine_auth"
+
+const hostCookie = "__Host-" + CookieName
 
 const deviceTokenPrefix = "brine_"
 
@@ -153,25 +156,35 @@ func tokenHash(t string) []byte {
 
 // identify checks the cookie. ok is false for anonymous requests.
 func (a *Auth) identify(r *http.Request) (Identity, bool) {
-	c, err := r.Cookie(CookieName)
-	if err != nil || c.Value == "" {
-		return Identity{}, false
-	}
-	if strings.HasPrefix(c.Value, deviceTokenPrefix) {
-		if a.Store == nil {
-			return Identity{}, false
+	id, _, ok := a.identifyAt(r, a.loopbackHost(r.Host))
+	return id, ok
+}
+
+// identifyAt tries every Brine cookie the request carries: a page on
+// another port of this host (a session's preview) can plant cookies with
+// these names, and must not be able to sign the UI out by doing so. loopback
+// says whether the owner token counts. name is the cookie that matched.
+func (a *Auth) identifyAt(r *http.Request, loopback bool) (id Identity, name string, ok bool) {
+	for _, c := range r.Cookies() {
+		if (c.Name != CookieName && c.Name != hostCookie) || c.Value == "" {
+			continue
 		}
-		d, err := a.Store.DeviceByToken(r.Context(), tokenHash(c.Value))
-		if err != nil {
-			return Identity{}, false
+		if strings.HasPrefix(c.Value, deviceTokenPrefix) {
+			if a.Store == nil {
+				continue
+			}
+			d, err := a.Store.DeviceByToken(r.Context(), tokenHash(c.Value))
+			if err != nil {
+				continue
+			}
+			a.touch(d.ID)
+			return Identity{DeviceID: d.ID, Name: d.Name, ReadOnly: d.Role == store.RoleView}, c.Name, true
 		}
-		a.touch(d.ID)
-		return Identity{DeviceID: d.ID, Name: d.Name, ReadOnly: d.Role == store.RoleView}, true
+		if loopback && subtle.ConstantTimeCompare([]byte(c.Value), []byte(a.Token)) == 1 {
+			return Identity{Owner: true, Name: "This computer"}, c.Name, true
+		}
 	}
-	if a.loopbackHost(r.Host) && subtle.ConstantTimeCompare([]byte(c.Value), []byte(a.Token)) == 1 {
-		return Identity{Owner: true, Name: "This computer"}, true
-	}
-	return Identity{}, false
+	return Identity{}, "", false
 }
 
 // touch records last use, at most once a minute per device.
@@ -224,6 +237,18 @@ func LongLived(r *http.Request) (context.Context, context.CancelFunc) {
 
 type revokeKey struct{}
 
+// crossSite refuses any API call another origin made, whatever the method
+// (WebSockets and GETs included). Other ports of this host, such as a
+// session's preview, are "same-site": SameSite=Strict cookies reach the API
+// from them, so the browser's Sec-Fetch-Site and the Origin are checked.
+func crossSite(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-site", "cross-site":
+		return true
+	}
+	return r.Header.Get("Origin") != "" && !sameOrigin(r)
+}
+
 // sameOrigin is the CSRF check for state-changing requests.
 func sameOrigin(r *http.Request) bool {
 	o := r.Header.Get("Origin")
@@ -248,6 +273,8 @@ func (a *Auth) Wrap(api, ui http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Cache-Control", "no-store")
+		// A page that opens the UI (a session's preview) gets no handle on it.
+		h.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
 
 		// Never the UI here: these carry their own (OAuth) credentials,
 		// and no cookie or device token works on them.
@@ -264,7 +291,7 @@ func (a *Auth) Wrap(api, ui http.Handler) http.Handler {
 			ui.ServeHTTP(w, r)
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r)) || crossSite(r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin request refused"})
 			return
 		}
@@ -279,7 +306,10 @@ func (a *Auth) Wrap(api, ui http.Handler) http.Handler {
 			writeJSON(w, 200, map[string]any{"brine": true, "instance": a.Instance})
 			return
 		}
-		id, ok := a.identify(r)
+		id, name, ok := a.identifyAt(r, a.loopbackHost(r.Host))
+		if ok && id.DeviceID != "" && secure(r) && name == CookieName {
+			a.upgradeCookie(w, r)
+		}
 		if !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not signed in: pair this device, or run `brine ui` on the computer running Brine"})
 			return
@@ -301,7 +331,9 @@ func (a *Auth) Wrap(api, ui http.Handler) http.Handler {
 func viewerMayCall(r *http.Request) bool {
 	p := r.URL.Path
 	// A fit estimate is a question, not a change.
-	if strings.HasPrefix(p, "/api/v1/push/") || p == "/api/v1/auth/logout" || p == "/api/v1/local-ai/fit" {
+	// A preview link: its handler refuses viewers unless the owner allowed them.
+	if strings.HasPrefix(p, "/api/v1/push/") || p == "/api/v1/auth/logout" || p == "/api/v1/local-ai/fit" ||
+		(r.Method == http.MethodPost && previewLink(p)) {
 		return true
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -313,13 +345,29 @@ func viewerMayCall(r *http.Request) bool {
 		!strings.HasPrefix(p, "/api/v1/github/")
 }
 
+// previewLink is exactly /api/v1/sessions/{id}/preview, not any path that
+// ends that way (a session or a terminal may be named "preview").
+func previewLink(p string) bool {
+	rest, ok := strings.CutPrefix(p, "/api/v1/sessions/")
+	id, tail, _ := strings.Cut(rest, "/")
+	return ok && id != "" && tail == "preview"
+}
+
 func secure(r *http.Request) bool {
 	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 }
 
+// authCookie is the cookie's name for r: __Host- prefixed over HTTPS.
+func authCookie(r *http.Request) string {
+	if secure(r) {
+		return hostCookie
+	}
+	return CookieName
+}
+
 func (a *Auth) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
-		Name: CookieName, Value: value, Path: "/",
+		Name: authCookie(r), Value: value, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secure(r),
 		MaxAge: maxAge,
 	})
