@@ -53,6 +53,10 @@ func Anthropic() string        { return Cat("s", "k-", "ant-", "api03-", Body(10
 func GoogleKey() string        { return Cat("AI", "za", Body(11, 35)) }
 func BrineToken() string       { return Cat("brine", "_mcp_", Body(12, 40)) }
 
+// BrineOAuth is an OAuth token of a remote MCP connection: kind is a
+// (access), r (refresh) or c (code).
+func BrineOAuth(kind string) string { return Cat("brine", "_mcp", kind, "_", Body(16, 52)) }
+
 func JWT() string {
 	return Cat("ey", "J", Body(13, 20), ".", "ey", "J", Body(14, 40), ".", Body(15, 43))
 }
