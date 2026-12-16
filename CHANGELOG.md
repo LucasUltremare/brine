@@ -5,6 +5,12 @@ version is listed as unreleased.
 
 ## Unreleased
 
+- **Create a GitHub repository from Brine**: **New repository** where you pick a GitHub
+  repository, **Add project → New on GitHub**, or `brine project create NAME`. Choose which
+  connected account creates it, who owns it (the account or one of its organizations) and
+  whether it is private (the default) or public. It starts with a README, is cloned on this
+  computer and becomes a project that goes on using that account. View-only devices cannot
+  create one, and the audit log records each.
 - **A browser in every session.** Claude Code, Codex, Gemini CLI and the Antigravity CLI
   have a headless browser as an MCP server named `browser`: they can open pages, test the web
   app they are building (on its local dev server), take screenshots and read docs. It is

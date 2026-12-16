@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -94,34 +95,109 @@ func (s *Server) cloneGitHubRepo(w http.ResponseWriter, r *http.Request) {
 	// half-made project.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 11*time.Minute)
 	defer cancel()
-	path, err := s.GitHub.Clone(ctx, req.Account, req.Repo)
+	p, made, err := s.cloneProject(ctx, req.Account, req.Repo)
 	if err != nil {
 		githubErr(w, err)
 		return
 	}
-	if p, ok := s.projectAt(ctx, path); ok {
+	if !made {
 		writeJSON(w, 200, p)
 		return
 	}
-	var p store.Project
-	for _, name := range orch.ProjectNames(req.Repo) {
+	s.log("project cloned from GitHub", "repo", req.Repo, "project", p.Name, "by", IdentityFrom(r.Context()).Name)
+	s.auditUser(ctx, who(r), "clone_github_repo", p.Name, req.Repo, "ok")
+	writeJSON(w, 201, p)
+}
+
+// cloneProject clones full (once) and finds or makes its project, which goes
+// on using account; made says which.
+func (s *Server) cloneProject(ctx context.Context, account, full string) (p store.Project, made bool, err error) {
+	path, err := s.GitHub.Clone(ctx, account, full)
+	if err != nil {
+		return p, false, err
+	}
+	if p, ok := s.projectAt(ctx, path); ok {
+		return p, false, nil
+	}
+	for _, name := range orch.ProjectNames(full) {
 		if p, err = s.M.AddProject(ctx, path, name); !errors.Is(err, session.ErrConflict) {
 			break
 		}
 	}
 	if err != nil {
-		writeErr(w, err)
-		return
+		return p, false, err
 	}
-	if req.Account != "" && s.Accounts != nil && len(s.Accounts.GitHubAccounts(ctx)) > 1 {
-		if err := s.Accounts.SetGitHubProject(ctx, p.ID, req.Account); err != nil {
+	if account != "" && s.Accounts != nil && len(s.Accounts.GitHubAccounts(ctx)) > 1 {
+		if err := s.Accounts.SetGitHubProject(ctx, p.ID, account); err != nil {
 			s.log("the project's GitHub account was not saved", "project", p.Name, "err", err)
 		}
 		s.publishAccounts(ctx)
 	}
-	s.log("project cloned from GitHub", "repo", req.Repo, "project", p.Name, "by", IdentityFrom(r.Context()).Name)
-	s.auditUser(ctx, who(r), "clone_github_repo", p.Name, req.Repo, "ok")
-	writeJSON(w, 201, p)
+	return p, true, nil
+}
+
+// listGitHubOwners: GET /api/v1/github/owners[?account=ID] lists who a new
+// repository can belong to: the account, then its organizations.
+func (s *Server) listGitHubOwners(w http.ResponseWriter, r *http.Request) {
+	if !s.needGitHub(w) {
+		return
+	}
+	owners, err := s.GitHub.Owners(r.Context(), r.URL.Query().Get("account"))
+	if err != nil {
+		githubErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"owners": owners})
+}
+
+// createGitHubRepo: POST /api/v1/github/repos {"name", "owner",
+// "description", "private", "account"} creates a repository on GitHub, clones
+// it and makes it a project. It is private unless "private" is false, and the
+// account's own unless "owner" names an organization.
+func (s *Server) createGitHubRepo(w http.ResponseWriter, r *http.Request) {
+	if !s.needGitHub(w) {
+		return
+	}
+	var req struct {
+		Name        string `json:"name"`
+		Owner       string `json:"owner"`
+		Description string `json:"description"`
+		Private     *bool  `json:"private"`
+		Account     string `json:"account"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	n := orch.NewRepo{Owner: req.Owner, Name: req.Name, Description: req.Description, Private: req.Private == nil || *req.Private}
+	// The messages are for the person: say them as they are.
+	fail := func(code int, err error) { writeJSON(w, code, map[string]string{"error": err.Error()}) }
+	if err := n.Check(); err != nil {
+		fail(http.StatusBadRequest, err)
+		return
+	}
+	// A client going away must not leave a repository without its project.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
+	defer cancel()
+	repo, err := s.GitHub.Create(ctx, req.Account, n)
+	if err != nil {
+		s.auditUser(ctx, who(r), "create_github_repo", req.Name, req.Owner, "error")
+		fail(http.StatusConflict, err)
+		return
+	}
+	visibility := "public"
+	if repo.Private {
+		visibility = "private"
+	}
+	s.log("repository created on GitHub", "repo", repo.FullName, "visibility", visibility, "by", IdentityFrom(r.Context()).Name)
+	s.auditUser(ctx, who(r), "create_github_repo", repo.FullName, visibility, "ok")
+	p, _, err := s.cloneProject(ctx, req.Account, repo.FullName)
+	if err != nil {
+		fail(http.StatusConflict, fmt.Errorf("%s was created on GitHub, but it is not a project yet: %w. "+
+			"Pick it from your GitHub repositories to try again", repo.FullName, err))
+		return
+	}
+	writeJSON(w, 201, map[string]any{"project": p, "repo": githubRepo{Repo: repo, Project: p.Name, Account: req.Account}})
 }
 
 // nameGitHub asks GitHub who the accounts with no user name yet are. It runs

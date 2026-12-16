@@ -62,10 +62,17 @@ type ghFake struct {
 	listOut  string
 	cloneErr bool
 	removed  []string
+	// answer, when set, answers first; false leaves it to the rest.
+	answer func(argv []string) (execx.Result, bool)
 }
 
 func (f *ghFake) Exec(ctx context.Context, name string, argv []string, o env.ExecOpts) (execx.Result, error) {
 	_, _ = f.fake.Exec(ctx, name, argv, o)
+	if f.answer != nil {
+		if r, ok := f.answer(argv); ok {
+			return r, nil
+		}
+	}
 	if argv[0] == "gh" {
 		return execx.Result{Stdout: []byte(f.listOut)}, nil
 	}

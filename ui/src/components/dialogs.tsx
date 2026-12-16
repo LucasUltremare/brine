@@ -8,6 +8,7 @@ import { CLI_COLOR } from "./cli-cube";
 import { GitHubRepoPicker } from "./github-repos";
 import { Icon } from "./icons";
 import { LocalModelPicker } from "./local-ai";
+import { NewRepo } from "./new-repo";
 import { Field, Sheet } from "./sheet";
 
 type OnError = (msg: string) => void;
@@ -232,6 +233,8 @@ export function AddProjectSheet({ onClose, onError }: { onClose: () => void; onE
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [source, setSource] = useState<"folder" | "new">("folder");
+  const github = useAccounts()?.find((a) => a.id === "github")?.connected ?? false;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -243,26 +246,58 @@ export function AddProjectSheet({ onClose, onError }: { onClose: () => void; onE
   };
   return (
     <Sheet title="Add a project" onClose={onClose}>
-      <form onSubmit={submit} className="space-y-4">
-        <Field label="Folder on this computer" hint="A git repository. Each session works on its own copy and branch.">
-          <input
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-            placeholder="/Users/you/code/my-app"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            className="field mono"
-            required
-          />
-        </Field>
-        <Field label="Name (optional)">
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="my-app" className="field" />
-        </Field>
-        <button type="submit" className="btn primary lg wide" disabled={!path.trim() || busy}>
-          Add project
+      <div className="seg mb-4" role="group" aria-label="Where the project is">
+        <button type="button" aria-pressed={source === "folder"} onClick={() => setSource("folder")}>
+          Folder on this computer
         </button>
-      </form>
+        <button type="button" aria-pressed={source === "new"} onClick={() => setSource("new")}>
+          New on GitHub
+        </button>
+      </div>
+      {source === "folder" ? (
+        <form onSubmit={submit} className="space-y-4">
+          <Field
+            label="Folder on this computer"
+            hint="A git repository. Each session works on its own copy and branch."
+          >
+            <input
+              value={path}
+              onChange={(e) => setPath(e.target.value)}
+              placeholder="/Users/you/code/my-app"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              className="field mono"
+              required
+            />
+          </Field>
+          <Field label="Name (optional)">
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="my-app" className="field" />
+          </Field>
+          <button type="submit" className="btn primary lg wide" disabled={!path.trim() || busy}>
+            Add project
+          </button>
+        </form>
+      ) : github ? (
+        <NewRepo onCreated={onClose} />
+      ) : (
+        <div className="note">
+          <Icon name="info" size={15} />
+          <span>
+            Connect GitHub to create a repository.{" "}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                onClose();
+                navigate("/settings/accounts");
+              }}
+            >
+              Connect it
+            </button>
+          </span>
+        </div>
+      )}
     </Sheet>
   );
 }

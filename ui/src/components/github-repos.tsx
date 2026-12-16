@@ -5,6 +5,7 @@ import { api, type GitHubRepo } from "../lib/api";
 import { githubAccounts, githubLabel } from "../lib/github";
 import { ago } from "../lib/sessions";
 import { Icon } from "./icons";
+import { NewRepo } from "./new-repo";
 import { Sheet } from "./sheet";
 
 /** The repositories a GitHub account can reach (null: not known yet which), fetched once per account. */
@@ -33,7 +34,7 @@ export function useGitHubRepos(account: string | null) {
     setRepos(null);
     load();
   }, [load]);
-  return { repos, error, loading, reload: () => load(true) };
+  return { repos, error, loading, reload: () => load(true), refetch: () => load() };
 }
 
 /** Matches a repository against what was typed: every word, in its name or description. */
@@ -57,7 +58,8 @@ export function GitHubRepoPicker({
   const accounts = githubAccounts(useAccounts());
   const [chosen, setChosen] = useState<string | null>(null);
   const account = (accounts.find((a) => a.id === chosen) ?? accounts.find((a) => a.default))?.id ?? null;
-  const { repos, error, loading, reload } = useGitHubRepos(account);
+  const { repos, error, loading, reload, refetch } = useGitHubRepos(account);
+  const [creating, setCreating] = useState(false);
   const [q, setQ] = useState("");
   const shown = useMemo(() => (repos ?? []).filter((r) => !r.archived && repoMatches(r, q)), [repos, q]);
 
@@ -76,6 +78,24 @@ export function GitHubRepoPicker({
         ))}
       </select>
     ) : null;
+
+  if (creating && onSelect)
+    return (
+      <NewRepo
+        initialAccount={account}
+        onCancel={() => {
+          setCreating(false);
+          refetch(); // one that was created but not cloned is in the list
+        }}
+        onCreated={(r) => {
+          setCreating(false);
+          setQ("");
+          if (r.account) setChosen(r.account);
+          refetch();
+          onSelect(r);
+        }}
+      />
+    );
 
   if (error)
     return (
@@ -120,6 +140,11 @@ export function GitHubRepoPicker({
         >
           <Icon name="refresh" size={15} />
         </button>
+        {onSelect ? (
+          <button type="button" className="btn sm" onClick={() => setCreating(true)}>
+            <Icon name="plus" size={14} /> New repository
+          </button>
+        ) : null}
       </div>
       <div
         className="scroll max-h-[320px] overflow-y-auto rounded-[var(--r-md)] border border-[var(--line)]"

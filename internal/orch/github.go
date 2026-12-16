@@ -97,10 +97,19 @@ func (g *GitHubRepos) Path(full string) string {
 	return filepath.Join(g.Dir, strings.ToLower(owner), strings.ToLower(repo))
 }
 
+// repoJQ keeps a Repo's fields of GitHub's answer.
+const repoJQ = `{full_name, description, private, fork, archived, default_branch, pushed_at}`
+
+// cloned reports whether full has a clone here.
+func (g *GitHubRepos) cloned(full string) bool {
+	fi, err := os.Stat(filepath.Join(g.Path(full), ".git"))
+	return err == nil && fi.IsDir()
+}
+
 // listCmd prints one JSON object per repository: owned, shared with the user
 // and in their organizations, most recently pushed first.
 var listCmd = []string{"gh", "api", "--paginate",
-	"--jq", `.[] | {full_name, description, private, fork, archived, default_branch, pushed_at}`,
+	"--jq", ".[] | " + repoJQ,
 	"user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member"}
 
 // List returns the repositories an account ("": the default) can reach,
@@ -146,6 +155,11 @@ func (g *GitHubRepos) Login(ctx context.Context, account string) (string, error)
 	g.mu.Lock()
 	delete(g.cache, dir)
 	g.mu.Unlock()
+	return g.login(ctx, dir)
+}
+
+// login is the user name of the sign-in in dir.
+func (g *GitHubRepos) login(ctx context.Context, dir string) (string, error) {
 	r, err := g.run(ctx, dir, nil, []string{"gh", "api", "--jq", ".login", "user"}, time.Minute)
 	if err != nil {
 		return "", err
@@ -195,7 +209,7 @@ func (g *GitHubRepos) Clone(ctx context.Context, account, full string) (string, 
 		return "", err
 	}
 	dest := g.Path(full)
-	if fi, err := os.Stat(filepath.Join(dest, ".git")); err == nil && fi.IsDir() {
+	if g.cloned(full) {
 		return dest, nil
 	}
 	key := strings.ToLower(full)

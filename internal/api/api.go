@@ -95,6 +95,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/projects", s.listProjects)
 	mux.HandleFunc("POST /api/v1/projects", s.addProject)
 	mux.HandleFunc("GET /api/v1/github/repos", s.listGitHubRepos)
+	mux.HandleFunc("POST /api/v1/github/repos", s.createGitHubRepo)
+	mux.HandleFunc("GET /api/v1/github/owners", s.listGitHubOwners)
 	mux.HandleFunc("POST /api/v1/github/clone", s.cloneGitHubRepo)
 	mux.HandleFunc("PUT /api/v1/github/default", s.putGitHubDefault)
 	mux.HandleFunc("PUT /api/v1/projects/{id}/github", s.putProjectGitHub)

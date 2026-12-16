@@ -47,6 +47,9 @@ func TestViewOnlyDevice(t *testing.T) {
 	if w := e.do("GET", lan, "/api/v1/github/repos", dev, ""); w.Code != 403 {
 		t.Errorf("viewer listed GitHub repositories: %d", w.Code)
 	}
+	if w := e.do("POST", lan, "/api/v1/github/repos", dev, `{"name":"x"}`); w.Code != 403 {
+		t.Errorf("viewer created a GitHub repository: %d", w.Code)
+	}
 	ds, _ := e.auth.Store.Devices(context.Background())
 	if len(ds) != 1 || ds[0].Role != "view" {
 		t.Fatalf("devices: %+v", ds)

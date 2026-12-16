@@ -110,6 +110,11 @@ More than one GitHub account can be connected (**Add account** on the GitHub car
 settings, for updates, pushes and pull requests. A repository cloned with an account keeps
 using it.
 
+Brine can also create the repository: **New repository** where you pick one, **Add project →
+New on GitHub**, or `brine project create NAME [--owner ORG] [--account github-ID] [--public]`.
+You choose the account, the owner (the account or one of its organizations) and who can see it
+(private by default). It starts with a README and becomes a project right away.
+
 Brine's own chat uses Claude Code, Codex or Gemini CLI, or (beta, experimental) Claude Code with
 a local model.
 

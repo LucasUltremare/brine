@@ -95,6 +95,7 @@ Accounts (Claude, Codex, Gemini, Antigravity, GitHub):
 
 Projects:
   brine project add PATH [--name NAME]
+  brine project create NAME [--owner ORG] [--account github-ID] [--public] [--description TEXT]
   brine project ls
   brine project update NAME [--merge | --use-remote]
                              new commits from its remote. When its folder has commits of its
@@ -726,7 +727,7 @@ func status() error {
 
 func project(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: brine project add PATH [--name N] | ls | update NAME")
+		return errors.New("usage: brine project add PATH [--name N] | create NAME | ls | update NAME")
 	}
 	c := newClient()
 	switch args[0] {
@@ -753,6 +754,33 @@ func project(args []string) error {
 			return err
 		}
 		fmt.Printf("added project %s (%s)\n", p.Name, p.HostPath)
+	case "create":
+		fs := flag.NewFlagSet("project create", flag.ExitOnError)
+		owner := fs.String("owner", "", "an organization (default: the GitHub account itself)")
+		account := fs.String("account", "", "the GitHub account, as in `brine accounts` (default: the default one)")
+		public := fs.Bool("public", false, "anyone can see the repository (default: private)")
+		description := fs.String("description", "", "one line about it")
+		name := ""
+		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+			name, args = args[1], append([]string{args[0]}, args[2:]...)
+		}
+		fs.Parse(args[1:])
+		rest := fs.Args()
+		if name == "" && len(rest) > 0 {
+			name, rest = rest[0], rest[1:]
+		}
+		if name == "" || len(rest) > 0 {
+			return errors.New("usage: brine project create NAME [--owner ORG] [--account github-ID] [--public] [--description TEXT]")
+		}
+		var out struct {
+			Project store.Project `json:"project"`
+			Repo    orch.Repo     `json:"repo"`
+		}
+		if err := c.do("POST", "/api/v1/github/repos", map[string]any{"name": name, "owner": *owner, "account": *account,
+			"private": !*public, "description": *description}, &out); err != nil {
+			return err
+		}
+		fmt.Printf("created https://github.com/%s\nadded project %s (%s)\n", out.Repo.FullName, out.Project.Name, out.Project.HostPath)
 	case "ls":
 		var ps []store.Project
 		if err := c.do("GET", "/api/v1/projects", nil, &ps); err != nil {

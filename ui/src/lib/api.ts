@@ -434,6 +434,17 @@ export const api = {
       undefined,
       150_000,
     ),
+  /** Who a new repository can belong to: the account, then its organizations. */
+  githubOwners: (account: string) =>
+    call<{ owners: string[] }>(
+      "GET",
+      `/api/v1/github/owners?account=${encodeURIComponent(account)}`,
+      undefined,
+      90_000,
+    ),
+  /** Creates a repository on GitHub and makes it a project. owner "": the account's own. */
+  createRepo: (repo: { name: string; owner: string; account: string; private: boolean; description: string }) =>
+    call<{ project: Project; repo: GitHubRepo }>("POST", "/api/v1/github/repos", repo, 5.5 * 60_000),
   setGitHubDefault: (account: string) => call<void>("PUT", "/api/v1/github/default", { account }),
   /** The GitHub account of one project ("": the default one). */
   setProjectGitHub: (project: string, account: string) =>
