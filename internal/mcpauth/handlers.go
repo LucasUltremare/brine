@@ -228,7 +228,8 @@ func redirectWith(w http.ResponseWriter, r *http.Request, redirectURI string, v 
 			}
 		}
 	}
-	u.RawQuery = q.Encode()
+	// %20, not +: some CLIs show the description without decoding +.
+	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 
