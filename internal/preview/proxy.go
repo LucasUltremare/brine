@@ -1,0 +1,402 @@
+package preview
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/LucasUltremare/brine/internal/store"
+)
+
+// recheck is how often an open request (a WebSocket, a stream) checks that
+// its device, grant and session still hold.
+var recheck = 2 * time.Second
+
+// responseHeaderTimeout: a dev server's first page can compile for a while.
+const responseHeaderTimeout = 2 * time.Minute
+
+type ctxKey struct{}
+
+// target is what one proxied request goes to.
+type target struct {
+	x     store.Session
+	g     *grant
+	pport int
+}
+
+// ServeHTTP serves every preview port.
+func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer func() {
+		if v := recover(); v != nil {
+			if v == http.ErrAbortHandler {
+				panic(v)
+			}
+			s.cfg.Log.Error("preview: panic", "err", v)
+			http.Error(w, "preview error", http.StatusInternalServerError)
+		}
+	}()
+	pport := localPort(r)
+	hostname, hostPort, err := net.SplitHostPort(r.Host)
+	if pport == 0 || !s.pool.has(pport) || err != nil || hostPort != itoa(pport) ||
+		s.cfg.HostOK == nil || !s.cfg.HostOK(hostname) {
+		http.Error(w, "forbidden host", http.StatusForbidden)
+		return
+	}
+	if r.URL.Path == EnterPath {
+		s.enter(w, r, pport, hostname)
+		return
+	}
+	if r.Header.Get("Service-Worker") != "" {
+		// A service worker would outlive the session on this origin.
+		http.Error(w, "service workers are not allowed in Brine's preview", http.StatusForbidden)
+		return
+	}
+	if crossSite(r) {
+		http.Error(w, "cross-site request refused", http.StatusForbidden)
+		return
+	}
+	g := s.grantFor(r, pport)
+	if g == nil {
+		s.fail(w, r, nil, stateErr(StateExpired, 0), http.StatusUnauthorized)
+		return
+	}
+	if e := s.check(r, g); e != nil {
+		s.fail(w, r, g, e, http.StatusForbidden)
+		return
+	}
+	s.pool.touch(pport, time.Now())
+	if r.URL.Path == StatusPath {
+		s.status(w, r, g)
+		return
+	}
+	x, err := s.running(r.Context(), g.session)
+	if err != nil {
+		s.fail(w, r, g, asErr(err), http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := s.guard(r, g)
+	defer cancel()
+	ctx = context.WithValue(ctx, ctxKey{}, &target{x: x, g: g, pport: pport})
+	s.proxy(x.ID).ServeHTTP(w, r.WithContext(ctx))
+}
+
+// localPort is the port the request arrived on.
+func localPort(r *http.Request) int {
+	a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok {
+		return 0
+	}
+	_, p, err := net.SplitHostPort(a.String())
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(p)
+	return n
+}
+
+// crossSite refuses requests made by another origin (another session's
+// preview, the UI, any web page), except a plain navigation: those cannot
+// read the answer. Ports of one host are "same-site", hence the check.
+func crossSite(r *http.Request) bool {
+	nav := r.Header.Get("Sec-Fetch-Mode") == "navigate" && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+	if nav {
+		return false
+	}
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-site", "cross-site":
+		return true
+	}
+	if o := r.Header.Get("Origin"); o != "" && o != originOf(r) {
+		return true
+	}
+	return false
+}
+
+func originOf(r *http.Request) string {
+	if r.TLS != nil {
+		return "https://" + r.Host
+	}
+	return "http://" + r.Host
+}
+
+// guard ends the request when the device is revoked, loses access, or the
+// session stops.
+func (s *Service) guard(r *http.Request, g *grant) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(r.Context())
+	var revoked <-chan struct{}
+	if g.deviceID != "" && s.cfg.Revoked != nil {
+		revoked = s.cfg.Revoked(g.deviceID)
+	}
+	go func() {
+		t := time.NewTicker(recheck)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-revoked:
+				cancel()
+				return
+			case <-s.stop:
+				cancel()
+				return
+			case <-t.C:
+				if s.check(r, g) != nil {
+					cancel()
+					return
+				}
+				if _, err := s.running(context.WithoutCancel(ctx), g.session); err != nil {
+					s.dropTransport(g.session)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return ctx, cancel
+}
+
+func asErr(err error) *Error {
+	var pe *Error
+	if errors.As(err, &pe) {
+		return pe
+	}
+	return stateErr(StateLost, 0)
+}
+
+// transport is the session's pool of exec connections.
+func (s *Service) transport(id string) *http.Transport {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.transports[id]; ok {
+		return t
+	}
+	t := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			tg, ok := ctx.Value(ctxKey{}).(*target)
+			if !ok {
+				return nil, errGone
+			}
+			return s.dial(ctx, tg.x, tg.g.cport)
+		},
+		MaxIdleConnsPerHost:   6,
+		IdleConnTimeout:       30 * time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+		DisableCompression:    true,
+		ForceAttemptHTTP2:     false,
+	}
+	s.transports[id] = t
+	return t
+}
+
+func (s *Service) proxy(id string) http.Handler {
+	return &httputil.ReverseProxy{
+		Transport:     s.transport(id),
+		FlushInterval: -1, // SSE, streaming and HMR updates pass at once
+		Rewrite:       rewrite,
+		ModifyResponse: func(resp *http.Response) error {
+			tg := resp.Request.Context().Value(ctxKey{}).(*target)
+			return s.modify(resp, tg)
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			tg, _ := r.Context().Value(ctxKey{}).(*target)
+			if r.Context().Err() != nil && tg != nil {
+				if e := s.check(r, tg.g); e != nil {
+					s.fail(w, r, tg.g, e, http.StatusForbidden)
+					return
+				}
+			}
+			e := asErr(err)
+			if e.State == StateLost && !errors.As(err, new(*Error)) {
+				// Connected, but no answer: the server is still coming up
+				// (or crashed while answering).
+				e = stateErr(StateStarting, 0)
+			}
+			if tg != nil && e.Port == 0 {
+				e.Port = tg.g.cport
+			}
+			var g *grant
+			if tg != nil {
+				g = tg.g
+			}
+			s.fail(w, r, g, e, http.StatusBadGateway)
+		},
+	}
+}
+
+// rewrite addresses the site as it expects on its own machine: many dev
+// servers refuse an unknown Host or Origin.
+func rewrite(pr *httputil.ProxyRequest) {
+	tg := pr.In.Context().Value(ctxKey{}).(*target)
+	local := "localhost:" + itoa(tg.g.cport)
+	pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", local, local
+	own := originOf(pr.In)
+	if o := pr.In.Header.Get("Origin"); o != "" {
+		pr.Out.Header.Set("Origin", "http://"+local)
+	}
+	if ref := pr.In.Header.Get("Referer"); ref != "" {
+		if rest, ok := strings.CutPrefix(ref, own); ok && (rest == "" || rest[0] == '/') {
+			pr.Out.Header.Set("Referer", "http://"+local+rest)
+		} else {
+			pr.Out.Header.Del("Referer")
+		}
+	}
+	filterCookies(pr.Out)
+}
+
+// brineCookie: Brine's own cookie and the preview's, never the site's to
+// read or set.
+func brineCookie(name string) bool {
+	n := strings.ToLower(name)
+	n = strings.TrimPrefix(strings.TrimPrefix(n, "__host-"), "__secure-")
+	return strings.HasPrefix(n, "brine_")
+}
+
+func filterCookies(r *http.Request) {
+	cs := r.Cookies()
+	r.Header.Del("Cookie")
+	var keep []string
+	for _, c := range cs {
+		if !brineCookie(c.Name) {
+			keep = append(keep, c.Name+"="+c.Value)
+		}
+	}
+	if len(keep) > 0 {
+		r.Header.Set("Cookie", strings.Join(keep, "; "))
+	}
+}
+
+// modify fixes the site's answer for its new address and strips what could
+// reach beyond its origin.
+func (s *Service) modify(resp *http.Response, tg *target) error {
+	h := resp.Header
+	if loc := h.Get("Location"); loc != "" {
+		h.Set("Location", rewriteLocation(loc, tg.g.cport))
+	}
+	var keep []string
+	for _, line := range h.Values("Set-Cookie") {
+		name, _, _ := strings.Cut(line, "=")
+		if !brineCookie(strings.TrimSpace(name)) {
+			keep = append(keep, line)
+		}
+	}
+	h.Del("Set-Cookie")
+	for _, line := range keep {
+		h.Add("Set-Cookie", line)
+	}
+	// Host-wide effects: cookies of every port (Brine's sign-in), HTTPS
+	// pinning, other services, a worker scope.
+	for _, k := range []string{"Clear-Site-Data", "Strict-Transport-Security", "Alt-Svc", "Service-Worker-Allowed"} {
+		h.Del(k)
+	}
+	if resp.Request.Header.Get("Sec-Fetch-Dest") == "iframe" && refusesFrame(h, tg.g.uiOrigin) {
+		resp.Body.Close()
+		e := stateErr(StateFrameDenied, tg.g.cport)
+		body, csp := s.page(resp.Request, tg.g, e)
+		for k := range h {
+			h.Del(k)
+		}
+		pageHeaders(h, csp)
+		h.Set("X-Brine-Preview", e.State)
+		resp.StatusCode = http.StatusOK
+		resp.Body = io.NopCloser(strings.NewReader(body))
+		resp.ContentLength = int64(len(body))
+		return nil
+	}
+	h.Add("Content-Security-Policy", "frame-ancestors "+tg.g.uiOrigin)
+	return nil
+}
+
+// rewriteLocation turns a redirect to the site's own address into a path.
+func rewriteLocation(loc string, cport int) string {
+	u, err := url.Parse(loc)
+	if err != nil || u.Host == "" {
+		return loc
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1", "0.0.0.0", "[::]", "::":
+	default:
+		return loc
+	}
+	p := u.Port()
+	if p == "" {
+		p = "80"
+		if u.Scheme == "https" {
+			p = "443"
+		}
+	}
+	if p != itoa(cport) {
+		return loc
+	}
+	out := u.EscapedPath()
+	if out == "" {
+		out = "/"
+	}
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	if u.Fragment != "" {
+		out += "#" + u.EscapedFragment()
+	}
+	return out
+}
+
+// refusesFrame reads X-Frame-Options and CSP frame-ancestors the way a
+// browser would for a frame inside the UI at uiOrigin.
+func refusesFrame(h http.Header, uiOrigin string) bool {
+	if h.Get("X-Frame-Options") != "" {
+		return true // DENY, or SAMEORIGIN: the UI is another origin
+	}
+	for _, csp := range h.Values("Content-Security-Policy") {
+		for _, d := range strings.Split(csp, ";") {
+			f := strings.Fields(strings.TrimSpace(d))
+			if len(f) == 0 || !strings.EqualFold(f[0], "frame-ancestors") {
+				continue
+			}
+			ok := false
+			for _, src := range f[1:] {
+				src = strings.TrimSuffix(src, "/")
+				if src == "*" || strings.EqualFold(src, uiOrigin) || src == strings.SplitN(uiOrigin, "//", 2)[0] {
+					ok = true
+				}
+			}
+			if !ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// status answers the error pages' polls: can the site be reached now?
+func (s *Service) status(w http.ResponseWriter, r *http.Request, g *grant) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	out := map[string]any{"state": StateOK, "port": g.cport}
+	x, err := s.running(r.Context(), g.session)
+	if err == nil {
+		var c net.Conn
+		ctx, cancel := context.WithTimeout(r.Context(), handshake+time.Second)
+		c, err = s.dial(ctx, x, g.cport)
+		cancel()
+		if err == nil {
+			c.Close()
+		}
+	}
+	if err != nil {
+		e := asErr(err)
+		out["state"] = e.State
+		if e.Ports != nil {
+			out["ports"] = e.Ports
+		}
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
