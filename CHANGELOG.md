@@ -3,6 +3,27 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- **Preview a session's web server next to its terminal.** A **Preview** tab shows the site
+  of a dev server running in the session (Vite, Next.js, anything on HTTP), with hot reload,
+  WebSockets and server-sent events. Choose the port when several listen, switch between
+  phone and desktop width, reload, or open it in a new tab. When there is nothing to show
+  (no server yet, a server still starting, a paused session, a restarting container, a site
+  that refuses to be framed, a session from an older image) the tab says what to do and
+  retries by itself; the terminal is never affected.
+- Each session's site gets an origin of its own, a port from 7440 up (`--preview-ports`
+  sets the first, `off` disables it), on this computer, the local network and Tailscale
+  (with HTTPS when the tailnet has it). Not through Cloudflare Tunnel, which publishes a
+  single address for Brine; the tab says so. Nothing is published from the container:
+  every connection goes through the runtime's `exec`.
+- A preview opens only through a one-minute, single-use link bound to the session, the port
+  and the device. Brine's sign-in cookie alone never opens one, one session's site cannot
+  reach another's preview or Brine's API, the site never sees Brine's cookies and cannot
+  set them, and a revoked device loses its open previews at once. View-only devices cannot
+  open previews unless **Settings** allows it. When a preview port passes to another
+  session, the browser storage the previous site left there is cleared.
+
 ## 0.4.3 (2026-12-16)
 
 - **New sessions start from the remote's latest code** when the project's folder is on the
