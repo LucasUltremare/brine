@@ -10,6 +10,7 @@
 //	brine-launch send [--enter] [--key K]...  paste stdin into the CLI, then press keys
 //	brine-launch event SOURCE [JSON]        called by CLI hooks: record whether the
 //	                                        CLI is working, waiting or done
+//	brine-launch protocol                   print the protocol this launcher speaks
 //
 // Only the Go standard library is used, so the binary is static and tiny.
 package main
@@ -31,6 +32,15 @@ import (
 	"syscall"
 	"time"
 )
+
+// protocol is what this launcher understands of the daemon's calls. Raise it
+// whenever the daemon starts passing something an older launcher rejects, so
+// the daemon replaces a container whose launcher is older (it is part of the
+// session image, and Brine's machine outlives updates). Must match
+// session.LauncherProtocol.
+//
+//	1  chat --file (attachments), chat --cli local --llm-url --model
+const protocol = 1
 
 const (
 	tmuxConf = "/etc/brine/tmux.conf"
@@ -82,6 +92,9 @@ func main() {
 		err = chatCmd(os.Args[2:])
 	case "chat-stop":
 		err = chatStopCmd(os.Args[2:])
+	case "protocol":
+		fmt.Println(protocol)
+		return
 	case "event":
 		// Hooks must never break the CLI: always exit 0, print nothing.
 		eventCmd(os.Args[2:], os.Stdin)
@@ -96,7 +109,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: brine-launch init | start --cli NAME | wait-output [--timeout D] | capture [--lines N] | chat --cli NAME --thread ID | chat-stop --thread ID")
+	fmt.Fprintln(os.Stderr, "usage: brine-launch init | start --cli NAME | wait-output [--timeout D] | capture [--lines N] | chat --cli NAME --thread ID [--file PATH]... | chat-stop --thread ID | protocol")
 	os.Exit(2)
 }
 

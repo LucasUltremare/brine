@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -273,23 +274,50 @@ func (m *Manager) ChatSecrets(ctx context.Context, x store.Session, cli string) 
 	return out, nil
 }
 
+// LauncherProtocol is the protocol of brine-launch the daemon needs in
+// Brine's machine (`brine-launch protocol`; older launchers have no such
+// command: 0). Must match cmd/brine-launch.
+const LauncherProtocol = 1
+
+// launcherProtocol asks the launcher in container name for its protocol.
+func (m *Manager) launcherProtocol(ctx context.Context, name string) (int, error) {
+	r, err := m.be.Exec(ctx, name, []string{"brine-launch", "protocol"}, env.ExecOpts{Timeout: 10 * time.Second})
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(r.Stdout)))
+	if r.Code != 0 || err != nil {
+		return 0, nil // a launcher from before the command
+	}
+	return n, nil
+}
+
 // checkMachine makes sure the running Brine machine was created with the
-// current MCP address (an upgrade can change it); if not, it is recreated.
-// Checked once per container per daemon run.
+// current MCP address (an upgrade can change it) and from an image whose
+// brine-launch speaks this daemon's protocol; if not, it is recreated.
+// Checked once per container per daemon run (ForgetMachine: again).
 func (m *Manager) checkMachine(ctx context.Context, x store.Session) (store.Session, error) {
 	if _, ok := m.machineOK.Load(x.ContainerName); ok {
 		return x, nil
 	}
 	r, err := m.be.Exec(ctx, x.ContainerName, []string{"printenv", "BRINE_MCP_URL"}, env.ExecOpts{Timeout: 10 * time.Second})
 	if err == nil && r.Code == 0 && strings.TrimSpace(string(r.Stdout)) == m.agent.MCPURL {
-		m.machineOK.Store(x.ContainerName, true)
-		return x, nil
+		if p, err := m.launcherProtocol(ctx, x.ContainerName); err == nil && p >= LauncherProtocol {
+			m.machineOK.Store(x.ContainerName, true)
+			return x, nil
+		}
 	}
 	return m.recreateMachine(ctx, x)
 }
 
+// ForgetMachine makes the next BrineMachine check container name again, after
+// its launcher refused a call.
+func (m *Manager) ForgetMachine(name string) { m.machineOK.Delete(name) }
+
 // recreateMachine replaces the Brine machine's container with one built from
-// the current spec. The session, its home and its workspace stay.
+// the current spec. The session, its home and its workspace stay. A machine
+// whose launcher is still too old comes from an out-of-date session image:
+// that is an error, said plainly, and not a chat that fails on each file.
 func (m *Manager) recreateMachine(ctx context.Context, x store.Session) (store.Session, error) {
 	_ = m.be.Remove(ctx, x.ContainerName)
 	m.machineOK.Delete(x.ContainerName)
@@ -301,6 +329,18 @@ func (m *Manager) recreateMachine(ctx context.Context, x store.Session) (store.S
 		_ = m.setStatus(ctx, &x, store.StatusError, "recreate: "+err.Error())
 		return x, err
 	}
+	if err := m.setStatus(ctx, &x, store.StatusRunning, ""); err != nil {
+		return x, err
+	}
+	p, err := m.launcherProtocol(ctx, x.ContainerName)
+	if err != nil {
+		return x, err
+	}
+	if p < LauncherProtocol {
+		return x, fmt.Errorf("%w: the session image %s is older than this Brine (its brine-launch speaks protocol %d, Brine needs %d), "+
+			"so Brine's chat cannot take attached files. Update Brine, or rebuild the image from image/Dockerfile (or pull it) and try again",
+			ErrConflict, m.cfg.Image, p, LauncherProtocol)
+	}
 	m.machineOK.Store(x.ContainerName, true)
-	return x, m.setStatus(ctx, &x, store.StatusRunning, "")
+	return x, nil
 }

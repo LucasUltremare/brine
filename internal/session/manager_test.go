@@ -31,6 +31,11 @@ type fakeBackend struct {
 	failStart bool
 	// run, when set, answers an exec instead (nil: the default answer).
 	run func(argv []string) *execx.Result
+	// oldLauncher: the image's brine-launch predates `brine-launch protocol`;
+	// each container keeps the launcher of the image it was created from.
+	oldLauncher bool
+	oldIn       map[string]bool
+	creates     int
 }
 
 func newFake() *fakeBackend {
@@ -50,6 +55,11 @@ func (f *fakeBackend) Create(_ context.Context, s env.Spec) error {
 	defer f.mu.Unlock()
 	f.state[s.Name] = env.Container{Name: s.Name, State: "running", SessionID: s.Labels[env.LabelSession], Instance: s.Labels[env.LabelInstance]}
 	f.specs[s.Name] = s
+	if f.oldIn == nil {
+		f.oldIn = map[string]bool{}
+	}
+	f.oldIn[s.Name] = f.oldLauncher
+	f.creates++
 	return nil
 }
 func (f *fakeBackend) Exec(_ context.Context, name string, argv []string, o env.ExecOpts) (execx.Result, error) {
@@ -71,6 +81,12 @@ func (f *fakeBackend) Exec(_ context.Context, name string, argv []string, o env.
 	}
 	if len(argv) == 2 && argv[0] == "printenv" {
 		return execx.Result{Stdout: []byte(f.specs[name].Env[argv[1]] + "\n")}, nil
+	}
+	if len(argv) == 2 && argv[0] == "brine-launch" && argv[1] == "protocol" {
+		if f.oldIn[name] {
+			return execx.Result{Code: 2, Stderr: []byte("usage: brine-launch init | start --cli NAME")}, nil
+		}
+		return execx.Result{Stdout: []byte(fmt.Sprintf("%d\n", LauncherProtocol))}, nil
 	}
 	return execx.Result{}, nil
 }

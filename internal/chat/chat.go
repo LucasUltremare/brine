@@ -346,7 +346,7 @@ func (s *Service) runTurn(ctx context.Context, t store.ChatThread, tu *turn, tex
 	if !ok {
 		return errors.New("this runtime cannot run the chat")
 	}
-	argv := []string{"brine-launch", "chat", "--cli", t.CLI, "--thread", t.ID}
+	var local []string
 	if t.CLI == session.CLILocal {
 		lm, ok := s.M.(localMachine)
 		if !ok {
@@ -357,18 +357,9 @@ func (s *Service) runTurn(ctx context.Context, t store.ChatThread, tu *turn, tex
 			return err
 		}
 		// Neither is a secret; the proxy token comes on stdin.
-		argv = append(argv, "--llm-url", proxy, "--model", served)
+		local = []string{"--llm-url", proxy, "--model", served}
 	}
-	if t.CLISession != "" {
-		resume := "1"
-		if t.CLI == "codex" {
-			resume = t.CLISession
-		}
-		argv = append(argv, "--resume", resume)
-	}
-	for _, f := range files {
-		argv = append(argv, "--file", f)
-	}
+	argv := LaunchArgv(t, local, files)
 	bin, args, envv, err := ec.ExecCommand(x.ContainerName, argv)
 	if err != nil {
 		return err
@@ -409,12 +400,44 @@ func (s *Service) runTurn(ctx context.Context, t store.ChatThread, tu *turn, tex
 	s.update(tu, b)
 	stderr, werr := wait()
 	if werr != nil && b.err == "" && ctx.Err() == nil {
+		if strings.Contains(stderr, "flag provided but not defined") {
+			// The machine's launcher is older than this daemon: check it
+			// again next turn, so the machine is replaced.
+			if f, ok := s.M.(interface{ ForgetMachine(container string) }); ok {
+				f.ForgetMachine(x.ContainerName)
+			}
+			return errOldLauncher
+		}
 		if msg := lastLines(stderr, 6); msg != "" {
 			return errors.New(msg)
 		}
 		return fmt.Errorf("the %s CLI failed (%v)", t.CLI, werr)
 	}
 	return nil
+}
+
+// errOldLauncher is a turn refused by a brine-launch older than this daemon.
+var errOldLauncher = errors.New("Brine's machine runs an older brine-launch than this Brine, which cannot take this message " +
+	"(attached files need a newer one). Send it again: Brine replaces its machine first. If this keeps happening, " +
+	"the session image is out of date: update Brine, or rebuild the image from image/Dockerfile (or pull it)")
+
+// LaunchArgv is the call of `brine-launch chat` for one turn of t, in Brine's
+// machine. local are the options of a local conversation; files are the
+// attached files (session.AddFile paths). cmd/brine-launch parses exactly this.
+func LaunchArgv(t store.ChatThread, local, files []string) []string {
+	argv := []string{"brine-launch", "chat", "--cli", t.CLI, "--thread", t.ID}
+	argv = append(argv, local...)
+	if t.CLISession != "" {
+		resume := "1"
+		if t.CLI == "codex" {
+			resume = t.CLISession
+		}
+		argv = append(argv, "--resume", resume)
+	}
+	for _, f := range files {
+		argv = append(argv, "--file", f)
+	}
+	return argv
 }
 
 func lastLines(s string, n int) string {
