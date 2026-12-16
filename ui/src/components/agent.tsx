@@ -1,7 +1,6 @@
 import { cn } from "../brand";
-import { copyText } from "../lib/clipboard";
 import { useCallback, useEffect, useState } from "react";
-import { ACTION_LABEL, mcpOverSSH, sshTarget, useAgentInfo, usePendingApprovals } from "../lib/agent";
+import { ACTION_LABEL, useAgentInfo, usePendingApprovals } from "../lib/agent";
 import { ACCESS, brineRunning, ruleFor, ruleSummary, stepLimit } from "../lib/agent-rules";
 import { api, type AgentInfo, type Approval, type AuditEntry, type Autonomy, type ProjectRule } from "../lib/api";
 import { dock } from "../lib/brine-dock";
@@ -11,6 +10,7 @@ import { useReadOnly } from "../lib/me";
 import { navigate } from "../lib/router";
 import { AGENT_PROJECT, ago, type Project } from "../lib/sessions";
 import { Icon, type IconName } from "./icons";
+import { Command, RemoteCLIs } from "./remote-cli";
 import { Switch } from "./status";
 
 const MODES: { id: Autonomy; title: string; icon: IconName; body: string }[] = [
@@ -41,49 +41,12 @@ const HARD_LIMITS = [
   "Deleting a session for good, reading your tokens and keys: not possible for agents",
 ];
 
-const REMOTE = [
-  { id: "claude", name: "Claude Code" },
-  { id: "codex", name: "Codex" },
-  { id: "gemini", name: "Gemini CLI" },
-] as const;
-
-/** A command to run in a terminal, with a button to copy it. */
-function Command({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="mt-2 flex items-start gap-2">
-      <pre className="code min-w-0 flex-1 break-all whitespace-pre-wrap">{text}</pre>
-      <button
-        type="button"
-        className="btn sm"
-        onClick={() =>
-          void copyText(text).then((ok) => {
-            setCopied(ok);
-            setTimeout(() => setCopied(false), 1500);
-          })
-        }
-      >
-        <Icon name={copied ? "check" : "copy"} size={13} /> {copied ? "Copied" : "Copy"}
-      </button>
-    </div>
-  );
-}
-
 /** Settings → Brine agent. */
 export function AgentPanel({ onError }: { onError: (m: string) => void }) {
   const { info, set } = useAgentInfo();
   const { projects } = useFeed();
   const [busy, setBusy] = useState(false);
-  const [cli, setCLI] = useState<(typeof REMOTE)[number]["id"]>("claude");
-  // A Cloudflare Tunnel carries HTTPS only: its name is no way in for SSH.
-  const [tunnel, setTunnel] = useState<string>();
-  useEffect(() => {
-    api
-      .network()
-      .then((n) => setTunnel(n.cloudflare.hostname))
-      .catch(() => undefined);
-  }, []);
-  const target = sshTarget(info?.ssh_user, location.hostname, tunnel);
+  const readOnly = useReadOnly();
   const ask = useAskBrine();
 
   const setMode = (m: Autonomy) => {
@@ -206,28 +169,7 @@ export function AgentPanel({ onError }: { onError: (m: string) => void }) {
           <p className="h3 mt-4 text-[13px]">On the computer running Brine</p>
           <Command text="brine mcp add" />
           <p className="sub mt-1.5 text-[12px]">Connects every one of the three that is installed there.</p>
-          <p className="h3 mt-4 text-[13px]">On another computer</p>
-          <div className="seg mt-2" role="group" aria-label="CLI">
-            {REMOTE.map((c) => (
-              <button key={c.id} type="button" aria-pressed={cli === c.id} onClick={() => setCLI(c.id)}>
-                {c.name}
-              </button>
-            ))}
-          </div>
-          <Command text={mcpOverSSH(cli, info?.program, target)} />
-          <p className="sub mt-1.5 text-[12px]">
-            {target ? (
-              <>
-                It uses the address you opened Brine with. If SSH reaches this computer another way, change{" "}
-                <code>{target}</code>.
-              </>
-            ) : (
-              <>
-                Change <code>you@server</code> to how you reach this computer with SSH.
-              </>
-            )}{" "}
-            It needs an SSH key, since there is nobody to type a password. There is no token to copy.
-          </p>
+          {info?.mcp_enabled && !readOnly ? <RemoteCLIs onError={onError} /> : null}
         </div>
       </section>
 
