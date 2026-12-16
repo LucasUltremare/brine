@@ -315,6 +315,24 @@ export interface Account {
   projects?: Record<string, string>;
 }
 
+/** A CLI on another computer waiting to be let in: three numbers, one of them right. */
+export interface MCPRequest {
+  id: string;
+  name: string;
+  options: number[];
+  created_at: string;
+  expires_at: string;
+}
+
+/** A computer whose CLI was let in. */
+export interface MCPConnection {
+  id: string;
+  name: string;
+  approved_by: string;
+  created_at: string;
+  last_used_at: string;
+}
+
 export type Autonomy = "ask" | "assist" | "autopilot";
 export interface AgentInfo {
   mode: Autonomy;
@@ -510,6 +528,12 @@ export const api = {
   askBrine: (cli?: CLI) => call<Session>("POST", "/api/v1/agent/ask", cli ? { cli } : {}),
   approvals: (status = "pending") => call<Approval[]>("GET", `/api/v1/approvals?status=${status}`),
   decide: (a: string, approve: boolean) => call<Approval>("POST", `/api/v1/approvals/${id(a)}`, { approve }),
+  mcpRequests: () => call<{ requests: MCPRequest[] }>("GET", "/api/v1/mcp/requests").then((r) => r.requests),
+  /** The number the person picked (0 denies). */
+  answerMCP: (request: string, number: number) =>
+    call<{ approved: boolean }>("POST", `/api/v1/mcp/requests/${id(request)}`, { number }),
+  mcpConnections: () => call<{ enabled: boolean; connections: MCPConnection[] }>("GET", "/api/v1/mcp/connections"),
+  removeMCPConnection: (c: string) => call<void>("DELETE", `/api/v1/mcp/connections/${id(c)}`),
   audit: (before = 0) => call<AuditEntry[]>("GET", `/api/v1/audit?before=${before}`),
   plan: () => call<{ plan: Plan | null }>("GET", "/api/v1/plan"),
   setPlan: (title: string, steps: StepIn[]) => call<{ plan: Plan }>("PUT", "/api/v1/plan", { title, steps }),

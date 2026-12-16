@@ -22,6 +22,9 @@ func TestTokenShapes(t *testing.T) {
 		{"google api key", fs.GoogleKey()},
 		{"jwt", fs.JWT()},
 		{"brine token", fs.BrineToken()},
+		{"brine mcp access", fs.BrineOAuth("a")},
+		{"brine mcp refresh", fs.BrineOAuth("r")},
+		{"brine mcp code", fs.BrineOAuth("c")},
 	}
 	r := New()
 	for _, c := range cases {

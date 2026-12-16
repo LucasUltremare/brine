@@ -188,27 +188,33 @@ func (o *Orchestrator) MCPHandler(t *Tokens) http.Handler {
 			http.Error(w, "unauthorized: use the token from `brine mcp token`", http.StatusUnauthorized)
 			return
 		}
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "POST")
-			http.Error(w, "this server does not stream; POST JSON-RPC requests", http.StatusMethodNotAllowed)
-			return
-		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		if err != nil {
-			return
-		}
-		var req rpcReq
-		if err := json.Unmarshal(body, &req); err != nil {
-			writeRPC(w, rpcResp{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcErr{-32700, "parse error (batches are not supported)"}})
-			return
-		}
-		if len(req.ID) == 0 { // a notification
-			w.WriteHeader(http.StatusAccepted)
-			return
-		}
-		res, rerr := o.rpc(r.Context(), c, req)
-		writeRPC(w, rpcResp{JSONRPC: "2.0", ID: req.ID, Result: res, Error: rerr})
+		o.ServeMCP(w, r, c)
 	})
+}
+
+// ServeMCP answers one MCP request (POST JSON-RPC) from an authenticated
+// caller. The caller's checks (token, origin) are done by then.
+func (o *Orchestrator) ServeMCP(w http.ResponseWriter, r *http.Request, c Caller) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "this server does not stream; POST JSON-RPC requests", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return
+	}
+	var req rpcReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeRPC(w, rpcResp{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcErr{-32700, "parse error (batches are not supported)"}})
+		return
+	}
+	if len(req.ID) == 0 { // a notification
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	res, rerr := o.rpc(r.Context(), c, req)
+	writeRPC(w, rpcResp{JSONRPC: "2.0", ID: req.ID, Result: res, Error: rerr})
 }
 
 func writeRPC(w http.ResponseWriter, r rpcResp) {

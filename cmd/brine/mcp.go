@@ -8,18 +8,21 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
 )
 
-// Connecting an AI CLI to Brine. The CLI starts `brine mcp stdio`, which
-// passes its requests on to the daemon and gets the token from it: there is
-// no token to copy or to keep in the CLI's settings. Over SSH the same command
-// connects a CLI on another computer.
+// Connecting an AI CLI to Brine. On this computer the CLI starts `brine mcp
+// stdio`, which passes its requests on to the daemon and gets the token from
+// it: there is no token to copy or to keep in the CLI's settings. On another
+// computer the CLI uses Brine's HTTPS address and signs in with OAuth, which
+// a paired device (or `brine mcp approve` here) lets in (internal/mcpauth).
+// SSH with `brine mcp stdio` still works too.
 
-const mcpUsage = "usage: brine mcp [add [claude | codex | gemini] | stdio | config | token | rotate]"
+const mcpUsage = "usage: brine mcp [add [claude | codex | gemini] | approve [NUMBER] | connections | disconnect ID | stdio | config | token | rotate]"
 
 type mcpAccess struct {
 	Token string `json:"token"`
@@ -42,12 +45,25 @@ func mcpCmd(args []string) error {
 	if len(args) > 0 {
 		sub = args[0]
 	}
-	if len(args) > 1 && sub != "add" {
+	if len(args) > 2 || (len(args) == 2 && sub != "add" && sub != "approve" && sub != "disconnect") {
 		return errors.New(mcpUsage)
 	}
 	switch sub {
 	case "add":
 		return mcpAdd(args[1:], exec.LookPath, runShown)
+	case "approve":
+		return mcpApprove(args[1:], newClient().do, os.Stdin, os.Stdout)
+	case "connections":
+		return mcpConnections(newClient().do, os.Stdout)
+	case "disconnect":
+		if len(args) != 2 {
+			return errors.New("usage: brine mcp disconnect ID (the ids are in: brine mcp connections)")
+		}
+		if err := newClient().do("DELETE", "/api/v1/mcp/connections/"+url.PathEscape(args[1]), nil, nil); err != nil {
+			return err
+		}
+		fmt.Println("Disconnected. That computer must sign in again, and be approved, to use Brine.")
+		return nil
 	case "stdio":
 		return mcpStdio(os.Stdin, os.Stdout, func() (mcpAccess, error) { return getMCPAccess("GET") })
 	case "token":
@@ -73,12 +89,26 @@ func mcpCmd(args []string) error {
 On this computer:
   brine mcp add            (every one of them that is installed; or: brine mcp add claude)
 
-On another computer, when you can reach this one with an SSH key:
-  claude mcp add --scope user brine ssh you@this-computer %[1]s mcp stdio
-  codex mcp add brine -- ssh you@this-computer %[1]s mcp stdio
-  gemini mcp add --scope user brine ssh you@this-computer %[1]s mcp stdio
+`)
+		if base, private := remoteBase(); base != "" {
+			fmt.Printf(`On another computer, run one line there. The CLI opens a Brine page in the browser
+with a number: choose the same number on a paired device (or: brine mcp approve).
+  %s
+  %s
+  %s
+  (in Gemini CLI, then: /mcp auth brine)
 
-Anything else that speaks MCP: run "%[1]s mcp stdio", or use %[2]s
+`, remoteLine("claude", base, private), remoteLine("codex", base, private), remoteLine("gemini", base, private))
+		} else {
+			fmt.Print(`On another computer: turn on Tailscale with HTTPS, or a Cloudflare Tunnel (Settings → Network),
+then run brine mcp again for the line to use there.
+
+`)
+		}
+		fmt.Printf(`Or, when SSH with a key reaches this computer:
+  claude mcp add --scope user brine ssh you@this-computer %[1]s mcp stdio
+
+Anything else that speaks MCP here: run "%[1]s mcp stdio", or use %[2]s
 with the header "Authorization: Bearer" and the token from brine mcp token.
 
 What it may do without asking depends on the autonomy mode (brine autonomy).

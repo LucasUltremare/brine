@@ -253,7 +253,7 @@ var (
 		regexp.MustCompile(`\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}`),                       // OpenAI, Anthropic
 		regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),                                    // Google API keys
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`), // JWT
-		regexp.MustCompile(`\bbrine_(?:mcp|agent|dev|pair)_[A-Za-z0-9_]{16,}\b`),           // Brine's own tokens
+		regexp.MustCompile(`\bbrine_(?:mcp[acr]?|agent|dev|pair)_[A-Za-z0-9_]{16,}\b`),     // Brine's own tokens
 	}
 	// The name may be quoted ("name": "value") or exported (export NAME=).
 	assignment = regexp.MustCompile(`(?i)((?:export\s+)?["']?[A-Za-z][A-Za-z0-9_.-]*["']?)(\s*[:=]\s*)(\[redacted[^\]\s]*\]|"[^"\n]*"|'[^'\n]*'|[^\s,;}\]]+)`)

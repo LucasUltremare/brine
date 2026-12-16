@@ -193,6 +193,32 @@ var migrations = []string{
 	// Local AI (beta): the model a "local" session runs.
 	`ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT '';
 	ALTER TABLE chat_threads ADD COLUMN model TEXT NOT NULL DEFAULT '';`,
+
+	// CLIs on other computers connected over OAuth (internal/mcpauth). Kept
+	// apart from devices: these tokens open /mcp and nothing else.
+	`CREATE TABLE mcp_clients (
+		id            TEXT PRIMARY KEY,
+		name          TEXT NOT NULL,
+		redirect_uris TEXT NOT NULL,
+		created_at    INTEGER NOT NULL
+	);
+	CREATE TABLE mcp_grants (
+		id           TEXT PRIMARY KEY,
+		client_id    TEXT NOT NULL,
+		name         TEXT NOT NULL,
+		approved_by  TEXT NOT NULL,
+		created_at   INTEGER NOT NULL,
+		last_used_at INTEGER NOT NULL,
+		revoked_at   INTEGER
+	);
+	CREATE TABLE mcp_tokens (
+		token_sha256 BLOB PRIMARY KEY,
+		grant_id     TEXT NOT NULL REFERENCES mcp_grants(id) ON DELETE CASCADE,
+		kind         TEXT NOT NULL,
+		expires_at   INTEGER NOT NULL,
+		used_at      INTEGER
+	);
+	CREATE INDEX mcp_tokens_grant ON mcp_tokens(grant_id);`,
 }
 
 // Open opens (and migrates) the database at path.

@@ -22,6 +22,7 @@ import (
 	"github.com/LucasUltremare/brine/internal/events"
 	"github.com/LucasUltremare/brine/internal/hwinfo"
 	"github.com/LucasUltremare/brine/internal/localai"
+	"github.com/LucasUltremare/brine/internal/mcpauth"
 	"github.com/LucasUltremare/brine/internal/memory"
 	"github.com/LucasUltremare/brine/internal/netx"
 	"github.com/LucasUltremare/brine/internal/notify"
@@ -78,6 +79,8 @@ type Server struct {
 	Hardware *hwinfo.Detector
 	// LocalAI manages local models through Ollama (beta; nil: not available).
 	LocalAI *localai.Service
+	// Remote connects CLIs on other computers over OAuth (nil: --mcp-listen off).
+	Remote *mcpauth.Server
 
 	viewers viewers
 }
@@ -182,6 +185,7 @@ func (s *Server) Handler() http.Handler {
 	s.watchRoutes(mux)
 	s.hardwareRoutes(mux)
 	s.localAIRoutes(mux)
+	s.remoteRoutes(mux)
 	mux.HandleFunc("POST /api/v1/mcp/token", s.mcpToken)
 	mux.HandleFunc("GET /api/v1/push/key", s.pushKey)
 	mux.HandleFunc("POST /api/v1/push/subscribe", s.pushSubscribe)

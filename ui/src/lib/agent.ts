@@ -1,6 +1,6 @@
 // Approvals and the agent's settings, kept fresh by the event feed.
 import { useCallback, useEffect, useState } from "react";
-import { api, type AgentInfo, type Approval, type AuditEntry, type Digest, type Plan } from "./api";
+import { api, type Address, type AgentInfo, type Approval, type AuditEntry, type Digest, type Plan } from "./api";
 import { useFeed, useFeedEvent } from "./feed";
 
 export function usePendingApprovals(): { list: Approval[]; reload: () => void } {
@@ -112,23 +112,52 @@ export const ACTION_LABEL: Record<string, string> = {
   set_task_push: "Task publishing",
   clear_plan: "Clear plan",
   undo: "Undo answer",
+  mcp_connect: "Computer asks to connect",
+  mcp_disconnect: "Computer disconnected",
 };
 
+export type RemoteCLI = "claude" | "codex" | "gemini";
+
 /**
- * Where SSH reaches this Brine: its account at the address this page came
- * from. Undefined when that address is this computer itself (a tunnel or
- * localhost tells nothing about SSH).
+ * The address a CLI on another computer should use: the HTTPS one this page
+ * was opened with, or else Brine's best HTTPS address. Undefined when there
+ * is none (plain HTTP would expose the sign-in). private: on Tailscale.
  */
-export function sshTarget(user: string | undefined, host: string, tunnel?: string): string | undefined {
-  host = host.replace(/^\[|\]$/g, "");
-  if (!user || !host || host === tunnel || /^(localhost|127\.[\d.]+|::1)$/i.test(host) || host.endsWith(".localhost")) {
-    return undefined;
-  }
-  return `${/^[\w.-]+$/.test(user) ? user : "you"}@${host}`;
+export function remoteBase(
+  origin: string,
+  addresses: Pick<Address, "kind" | "url" | "secure">[],
+): { url: string; private: boolean } | undefined {
+  const isPrivate = (u: string) =>
+    addresses.some((a) => a.url === u && a.kind === "tailscale") || /\.ts\.net$/i.test(new URL(u).hostname);
+  if (origin.startsWith("https://")) return { url: origin, private: isPrivate(origin) };
+  const best = addresses.find((a) => a.secure && a.url.startsWith("https://"));
+  return best ? { url: best.url.replace(/\/+$/, ""), private: isPrivate(best.url) } : undefined;
 }
 
-/** The line that lets a CLI on another computer drive this Brine, over SSH. */
-export function mcpOverSSH(cli: "claude" | "codex" | "gemini", program = "brine", target = "you@server"): string {
-  const run = `ssh ${target} ${program} mcp stdio`;
-  return cli === "codex" ? `codex mcp add brine -- ${run}` : `${cli} mcp add --scope user brine ${run}`;
+/**
+ * Gemini CLI refuses to sign in to a server on a private network (Tailscale's
+ * 100.64.0.0/10) unless that server's oauth.allowPrivateNetwork is on, and
+ * `gemini mcp add` has no flag for it. Same text as cmd/brine/mcpremote.go.
+ */
+const GEMINI_PRIVATE =
+  `node -e "const p=require('path').join(require('os').homedir(),'.gemini','settings.json'),fs=require('fs'),` +
+  `s=JSON.parse(fs.readFileSync(p,'utf8'));s.mcpServers.brine.oauth={...s.mcpServers.brine.oauth,allowPrivateNetwork:true};` +
+  `fs.writeFileSync(p,JSON.stringify(s,null,2))"`;
+
+/**
+ * The line that connects a CLI on another computer to this Brine, over
+ * HTTPS with a sign-in. Claude Code refuses a name it already has, so its
+ * line removes the old one first; the others replace it. Kept in step with
+ * remoteLine in cmd/brine/mcpremote.go.
+ */
+export function remoteLine(cli: RemoteCLI, base: string, isPrivate = false): string {
+  const url = `${base.replace(/\/+$/, "")}/mcp`;
+  switch (cli) {
+    case "claude":
+      return `claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine ${url}`;
+    case "codex":
+      return `codex mcp add brine --url ${url}`;
+    case "gemini":
+      return `gemini mcp add --scope user --transport http brine ${url}` + (isPrivate ? ` && ${GEMINI_PRIVATE}` : "");
+  }
 }

@@ -38,6 +38,7 @@ import (
 	"github.com/LucasUltremare/brine/internal/hwinfo"
 	"github.com/LucasUltremare/brine/internal/llmproxy"
 	"github.com/LucasUltremare/brine/internal/localai"
+	"github.com/LucasUltremare/brine/internal/mcpauth"
 	"github.com/LucasUltremare/brine/internal/memory"
 	"github.com/LucasUltremare/brine/internal/netx"
 	"github.com/LucasUltremare/brine/internal/notify"
@@ -524,6 +525,17 @@ func up(args []string) error {
 		Memory:   mem,
 		Watch:    repoWatch,
 		LocalAI:  localAI}
+	if mcpURL != "" {
+		// CLIs on other computers: /mcp on the web address, signed in over
+		// OAuth and approved on a paired device (internal/mcpauth).
+		remote := &mcpauth.Server{St: st, Audit: gate.Audit, Log: log,
+			Publish: func(typ string, d any) { hub.Publish(typ, d) },
+			Ask:     func(ctx context.Context, id, name string) { push.NotifyFull(ctx, notify.MCPRequestMessage(id, name)) },
+			Serve: func(w http.ResponseWriter, r *http.Request, actor string) {
+				orchestrator.ServeMCP(w, r, orch.Caller{Actor: actor})
+			}}
+		apiSrv.Remote, auth.MCP = remote, remote
+	}
 	updater := &update.Service{Version: version, Commit: commit, Src: update.SourceDir(), Exe: exe,
 		Runtime: info.Backend, LogFile: filepath.Join(data, "update.log"), Log: log,
 		Publish: func(typ string, d any) { hub.Publish(typ, d) },

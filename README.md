@@ -154,9 +154,34 @@ go run ./cmd/brine mcp add                            # let your own Claude Code
 
 `brine mcp add` registers `brine mcp stdio` with the CLIs installed on this computer. That
 command speaks MCP on stdin and stdout and gets the token from the daemon, so there is none to
-copy. From another computer, run it over SSH: `claude mcp add --scope user brine ssh you@server
-/path/to/brine mcp stdio` (**Settings → Brine agent** shows the line ready to copy: the right path, and the account and
-address you opened Brine with).
+copy.
+
+From another computer, use Brine's HTTPS address (Tailscale with HTTPS, or a Cloudflare
+Tunnel; **Settings → Brine agent** shows the line ready to copy, and so does `brine mcp`):
+
+```sh
+claude mcp remove --scope user brine; claude mcp add --scope user --transport http brine https://ADDRESS/mcp
+codex mcp add brine --url https://ADDRESS/mcp
+gemini mcp add --scope user --transport http brine https://ADDRESS/mcp   # then /mcp auth brine in Gemini CLI
+```
+
+The CLI signs in with OAuth: its browser opens a Brine page with a two-digit number, and every
+device paired with full access is asked "NAME wants to control Brine" with three numbers. The
+right one lets it in, a wrong one denies it; `brine mcp approve` does the same on this
+computer. View-only devices are not asked and cannot approve. On a Tailscale address, Gemini
+CLI also needs `oauth.allowPrivateNetwork` for `brine` in `~/.gemini/settings.json` (the
+line Brine shows sets it). `brine mcp connections` lists the computers connected and
+`brine mcp disconnect ID` (or **Remove** in Settings) cuts one off at once, calls in progress
+included. Plain HTTP is refused off this computer.
+
+This needs the MCP endpoint on (it is off with `--mcp-listen off`). Its tokens open `/mcp` on
+the web address and nothing else: not the API, not the UI. The access token lasts an hour and
+the refresh token rotates (using an old one revokes the connection); only their SHA-256 is
+stored. What a connected CLI may do follows the same autonomy rules, and the audit log names
+it `mcp:NAME`.
+
+SSH still works when it reaches this computer with a key: `claude mcp add --scope user brine
+ssh you@server /path/to/brine mcp stdio`.
 
 The MCP endpoint listens on `127.0.0.1:7434` (`--mcp-listen`, `off` disables). The Brine
 agent's container reaches it at `host.docker.internal` (Docker, Colima, OrbStack) or

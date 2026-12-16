@@ -7,6 +7,7 @@ describe("match", () => {
   it("routes", () => {
     expect(match("/")).toEqual({ name: "sessions", view: { kind: "all" } });
     expect(match("/auth")).toEqual({ name: "auth" });
+    expect(match("/connect")).toEqual({ name: "connect" });
     expect(match("/pair")).toEqual({ name: "pair" });
     expect(match("/s/api-1")).toEqual({ name: "terminal", session: "api-1" });
     expect(match("/s/a%20b/")).toEqual({ name: "terminal", session: "a b" });

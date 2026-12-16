@@ -3,6 +3,20 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- **Connect a CLI on another computer without SSH.** Claude Code, Codex or Gemini CLI on
+  another computer add Brine by its HTTPS address (Tailscale or a Cloudflare Tunnel) with one
+  line from **Settings → Brine agent** or `brine mcp`, and sign in through the browser: the
+  page shows a two-digit number, and devices with full access get a push and a prompt with
+  three numbers. The right one lets it in, a wrong one denies it; `brine mcp approve` works on
+  this computer. Settings lists the connected computers with their last use and removes them
+  at once (`brine mcp connections`, `brine mcp disconnect`). It is OAuth 2.1 as the MCP spec
+  asks (PKCE, dynamic registration, loopback redirects only), its tokens open `/mcp` and
+  nothing else, and view-only devices can neither see nor approve a request. The SSH line,
+  which never worked through Brine's own Tailscale node, is gone from Settings; SSH is still
+  documented as an alternative.
+
 ## 0.4.3 (2026-12-16)
 
 - **New sessions start from the remote's latest code** when the project's folder is on the
