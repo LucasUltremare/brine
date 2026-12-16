@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isShellId, MAIN_TAB, resolveTab, shellLabel, tabAfterClose } from "./shells";
+import { isShellId, MAIN_TAB, PREVIEW_TAB, resolveTab, shellLabel, tabAfterClose } from "./shells";
 
 describe("shell tabs", () => {
   it("recognises shell ids only", () => {
@@ -20,5 +20,9 @@ describe("shell tabs", () => {
     expect(resolveTab(["sh-1"], "sh-1")).toBe("sh-1");
     expect(resolveTab(["sh-1"], "sh-2")).toBe(MAIN_TAB);
     expect(resolveTab([], MAIN_TAB)).toBe(MAIN_TAB);
+  });
+  it("keeps the preview tab, which is never a shell", () => {
+    expect(resolveTab([], PREVIEW_TAB)).toBe(PREVIEW_TAB);
+    expect(isShellId(PREVIEW_TAB)).toBe(false);
   });
 });

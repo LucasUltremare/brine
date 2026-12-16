@@ -21,6 +21,7 @@ import type {
   SessionModels,
 } from "./local-ai";
 import type { Diff, NewTask, Task } from "./tasks";
+import type { PreviewInfo } from "./preview";
 
 export class ApiError extends Error {
   constructor(
@@ -128,6 +129,8 @@ export interface Settings {
   pairing_ttl: number;
   full_access: boolean;
   host_setup: boolean;
+  /** View-only devices may open session previews. */
+  preview_viewers?: boolean;
   /** Left out by a daemon without memory. */
   memory?: MemorySettings;
   /** The repository watcher; null when the daemon has none. */
@@ -466,6 +469,11 @@ export const api = {
   action: (s: string, action: "pause" | "resume" | "stop" | "start") =>
     call<Session>("POST", `/api/v1/sessions/${id(s)}/${action}`),
   remove: (s: string, mode: DeleteMode) => call<void>("DELETE", `/api/v1/sessions/${id(s)}?mode=${mode}`),
+  /** The session's web server ports, or why there is no preview. */
+  preview: (s: string) => call<PreviewInfo>("GET", `/api/v1/sessions/${id(s)}/preview`),
+  /** A one-minute link that opens port in the preview, for this device. */
+  openPreview: (s: string, port: number, path = "/") =>
+    call<{ url: string }>("POST", `/api/v1/sessions/${id(s)}/preview`, { port, path }),
   shells: (s: string) => call<{ shells: string[]; max: number }>("GET", `/api/v1/sessions/${id(s)}/shells`),
   openShell: (s: string) => call<{ id: string }>("POST", `/api/v1/sessions/${id(s)}/shells`),
   closeShell: (s: string, shell: string) =>
@@ -493,6 +501,7 @@ export const api = {
   setTrash: (trash: TrashSettings) => call<Settings>("PATCH", "/api/v1/settings", { trash }),
   setFullAccess: (full_access: boolean) => call<Settings>("PATCH", "/api/v1/settings", { full_access }),
   setHostSetup: (host_setup: boolean) => call<Settings>("PATCH", "/api/v1/settings", { host_setup }),
+  setPreviewViewers: (preview_viewers: boolean) => call<Settings>("PATCH", "/api/v1/settings", { preview_viewers }),
   network: () => call<NetStatus>("GET", "/api/v1/network"),
   setNetwork: (c: NetChange) => call<NetStatus>("PATCH", "/api/v1/network", c),
   tailscaleLogout: () => call<NetStatus>("POST", "/api/v1/network/tailscale/logout"),
