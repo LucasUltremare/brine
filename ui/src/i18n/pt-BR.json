@@ -333,7 +333,7 @@
   "There is new code on the remote": "Há código novo no remoto",
   "Project code": "Código do projeto",
   "Getting new commits…": "Baixando os commits novos…",
-  "New sessions start from the copy on the computer running Brine. Running ones keep theirs.": "As novas sessões começam da cópia no computador que roda o Brine. As que já estão rodando ficam com a delas.",
+  "New sessions start from the remote's latest code, or from the folder when it is on another branch or has commits of its own. Running ones keep theirs.": "As novas sessões começam do código mais novo do remoto, ou da pasta, se ela estiver em outra branch ou tiver commits próprios. As que já estão rodando ficam com o delas.",
   "Updating…": "Atualizando…",
   "Update": "Atualizar",
   "PR": "PR",

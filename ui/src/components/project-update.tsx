@@ -118,7 +118,8 @@ export function ProjectUpdate({ project: p }: { project: Project }) {
           <p className="sub mt-0.5">
             {busy
               ? "Getting new commits…"
-              : (done ?? "New sessions start from the copy on the computer running Brine. Running ones keep theirs.")}
+              : (done ??
+                "New sessions start from the remote's latest code, or from the folder when it is on another branch or has commits of its own. Running ones keep theirs.")}
           </p>
         )}
       </div>

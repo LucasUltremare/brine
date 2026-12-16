@@ -370,6 +370,7 @@ func up(args []string) error {
 		GitHub: accts.GitHubDir}
 	githubRepos := &orch.GitHubRepos{Backend: be, Image: *image, Instance: session.InstanceID(data),
 		GitHub: accts.GitHubDir, Dir: filepath.Join(data, "repos")}
+	m.SetRemoteFetcher(githubRepos.FetchTracking)
 	// Tasks: queued ones start while sessions are under the cap; running ones
 	// are watched until they come back for review (internal/tasks).
 	scheduler := &tasks.Scheduler{St: st, S: tasks.ManagerSessions{M: m}, Events: hub, Log: log, Audit: gate.Audit,
@@ -851,8 +852,8 @@ func sessionCmd(args []string) error {
 		if t.FromSpare {
 			src = "spare clone"
 		}
-		fmt.Printf("session %s ready in %d ms (%s %d, container %d, launch %d, first screen %d)\n",
-			r.Session.Name, t.TotalMs, src, t.CloneMs, t.ContainerMs, t.LaunchMs, t.ReadyMs)
+		fmt.Printf("session %s ready in %d ms (remote %d, %s %d, container %d, launch %d, first screen %d)\n",
+			r.Session.Name, t.TotalMs, t.RemoteMs, src, t.CloneMs, t.ContainerMs, t.LaunchMs, t.ReadyMs)
 	case "ls":
 		fs := flag.NewFlagSet("session ls", flag.ExitOnError)
 		stats := fs.Bool("stats", false, "include CPU and memory")

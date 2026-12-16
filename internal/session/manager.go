@@ -85,6 +85,8 @@ type Manager struct {
 
 	agent AgentConfig
 	local LocalConfig
+
+	remote remotes
 }
 
 // Credentials supplies account sign-ins to sessions (internal/accounts).
@@ -249,6 +251,8 @@ type CreateRequest struct {
 
 // Timings break a creation down, in milliseconds.
 type Timings struct {
+	// RemoteMs is the look at the project's remote before the clone.
+	RemoteMs    int64 `json:"remote_ms,omitempty"`
 	CloneMs     int64 `json:"clone_ms"`
 	ContainerMs int64 `json:"container_ms"`
 	LaunchMs    int64 `json:"launch_ms"`
@@ -372,12 +376,18 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (store.Session,
 	}
 
 	t := time.Now()
-	if req.Ref == "" && m.takeSpare(ctx, p, x.ClonePath) {
+	begin := gitx.Start{Commit: req.Ref}
+	if req.Ref == "" {
+		begin = m.startOf(ctx, p)
+		tm.RemoteMs = since(t)
+		t = time.Now()
+	}
+	if req.Ref == "" && m.takeSpare(ctx, p, begin, x.ClonePath) {
 		if err := m.git.AdoptSpare(ctx, x.ClonePath, x.Branch); err != nil {
 			return fail("clone", err)
 		}
 		tm.FromSpare = true
-	} else if err := m.git.Clone(ctx, gitx.CloneOpts{Source: p.HostPath, Dest: x.ClonePath, Branch: x.Branch, Ref: req.Ref}); err != nil {
+	} else if err := m.git.Clone(ctx, gitx.CloneOpts{Source: p.HostPath, Dest: x.ClonePath, Branch: x.Branch, Ref: begin.Commit, Fetch: begin.Fetch}); err != nil {
 		return fail("clone", err)
 	}
 	tm.CloneMs = since(t)
@@ -1000,7 +1010,8 @@ func (m *Manager) WarmUp(ctx context.Context) error {
 	return nil
 }
 
-// WaitSpares blocks until background spare preparation is done (tests, shutdown).
+// WaitSpares blocks until background spare preparation and fetches are done
+// (tests, shutdown).
 func (m *Manager) WaitSpares() { m.spareWG.Wait() }
 
 // refill tops up a project's spares in the background.
@@ -1035,7 +1046,7 @@ func (m *Manager) refill(p store.Project) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 			err := os.MkdirAll(filepath.Dir(dir), 0o700)
 			if err == nil {
-				err = m.git.PrepareSpare(ctx, p.HostPath, dir)
+				err = m.git.PrepareSpare(ctx, p.HostPath, dir, m.git.StartOf(ctx, p.HostPath))
 			}
 			cancel()
 			if err != nil {
@@ -1049,9 +1060,10 @@ func (m *Manager) refill(p store.Project) {
 	}()
 }
 
-// takeSpare moves a ready clone to dest if it matches the project's current
-// HEAD. A stale spare is discarded. Reports whether dest now holds a clone.
-func (m *Manager) takeSpare(ctx context.Context, p store.Project, dest string) bool {
+// takeSpare moves a ready clone to dest if it is where a new session begins:
+// at begin's commit, else the project's current HEAD. A stale spare is
+// discarded. Reports whether dest now holds a clone.
+func (m *Manager) takeSpare(ctx context.Context, p store.Project, begin gitx.Start, dest string) bool {
 	m.spareMu.Lock()
 	list := m.spares[p.ID]
 	if len(list) == 0 {
@@ -1062,9 +1074,12 @@ func (m *Manager) takeSpare(ctx context.Context, p store.Project, dest string) b
 	m.spares[p.ID] = list[1:]
 	m.spareMu.Unlock()
 
-	hostHead, err1 := m.git.Head(ctx, p.HostPath)
+	want, err1 := begin.Commit, error(nil)
+	if want == "" {
+		want, err1 = m.git.Head(ctx, p.HostPath)
+	}
 	spareHead, err2 := m.git.Head(ctx, dir)
-	if err1 != nil || err2 != nil || hostHead != spareHead {
+	if err1 != nil || err2 != nil || want != spareHead {
 		_ = os.RemoveAll(dir)
 		return false
 	}

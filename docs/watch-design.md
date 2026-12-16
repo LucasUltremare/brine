@@ -44,6 +44,20 @@ remote (`internal/orch/refresh.go`):
   GitHub sign-in fetches into a repository of its own and hands over a bundle (plain data);
 - running sessions keep their own copies. New ones start from the new code.
 
+New sessions do not wait for that button (`internal/session/remote.go`, `gitx.StartOf`). When the
+folder has the remote's default branch checked out and is only behind it, a new session starts
+from the remote's newest commit:
+
+- Brine fetches first, into `refs/remotes/origin/*` only: the folder's branches, index and files
+  stay as they are, its hooks do not run and nothing is asked. When the computer's git cannot read
+  a GitHub repository, the project's GitHub account does, as above;
+- the session waits 5 seconds at most. A slower fetch goes on for the next one, and offline it
+  starts from what was fetched before. An answer is good for 30 seconds, a failure for 2 minutes;
+- a folder on another branch, or with commits of its own, is where the person works from: the
+  session starts from the folder. So does a project with no `origin`, and `--ref` still wins.
+
+This is apart from `watch.enabled`: it happens only when a session is created.
+
 `behind` in `GET /api/v1/watch` says that the remote has commits the folder does not.
 
 ## What is followed

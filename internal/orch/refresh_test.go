@@ -289,3 +289,40 @@ func TestUpdateProjectIntegration(t *testing.T) {
 		t.Fatalf("heads: %q %v", out, err)
 	}
 }
+
+// A new session's look at a remote that the computer's git cannot read: only
+// the tracking branch moves, with the project's account.
+func TestFetchTracking(t *testing.T) {
+	ctx := context.Background()
+	w := newRefreshWorld(t, t.TempDir())
+	signedIn := false
+	be := &shFake{fake: &fake{state: map[string]env.Container{}, specs: map[string]env.Spec{}}}
+	g := &GitHubRepos{Backend: be, Image: "brine-base:dev", Instance: "i-test", GitHub: signIns(func() bool { return signedIn }),
+		Dir:        filepath.Join(t.TempDir(), "repos"),
+		testRemote: &env.Mount{Source: w.remote, Target: "/remote"}}
+	old := testGit(t, w.folder, "rev-parse", "HEAD")
+	head := w.push(t, "a.txt", "two")
+	hostErr := errors.New("git fetch: fatal: could not read Username")
+
+	if err := g.FetchTracking(ctx, "p-work", w.folder, "main", hostErr); !errors.Is(err, ErrNotSignedIn) || be.runs != 0 {
+		t.Fatalf("signed out: %v, %d runs", err, be.runs)
+	}
+	signedIn = true
+	for range 2 { // the second time there is nothing new
+		if err := g.FetchTracking(ctx, "p-work", w.folder, "main", hostErr); err != nil {
+			t.Fatal(err)
+		}
+		if testGit(t, w.folder, "rev-parse", "origin/main") != head {
+			t.Fatal("origin/main is not what the remote has")
+		}
+	}
+	if !slices.ContainsFunc(be.spec.Mounts, func(m env.Mount) bool { return m.Source == "/gh/p-work" }) {
+		t.Fatalf("not the project's account: %+v", be.spec.Mounts)
+	}
+	if testGit(t, w.folder, "rev-parse", "HEAD") != old || read(t, filepath.Join(w.folder, "a.txt")) != "one" {
+		t.Fatal("the folder moved")
+	}
+	if err := g.FetchTracking(ctx, "", w.folder, "--x", hostErr); err != hostErr {
+		t.Fatalf("bad branch: %v", err)
+	}
+}

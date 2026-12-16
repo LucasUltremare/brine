@@ -236,6 +236,31 @@ func (g *GitHubRepos) fetchBranch(ctx context.Context, project, dir, remote, bra
 	if hostErr == nil {
 		return nil
 	}
+	return g.fetchAsGitHub(ctx, project, dir, remote, branch, have, tracking, hostErr)
+}
+
+// FetchTracking makes refs/remotes/origin/branch in dir, project's folder,
+// what the remote has, with the project's GitHub account, after the
+// computer's own git failed with hostErr. Nothing else in the folder moves.
+func (g *GitHubRepos) FetchTracking(ctx context.Context, project, dir, branch string, hostErr error) error {
+	if !validBranch(branch) {
+		return hostErr
+	}
+	remote, err := folderGit(ctx, 30*time.Second, dir, "remote", "get-url", "origin")
+	if err != nil {
+		return err
+	}
+	tracking := "refs/remotes/origin/" + branch
+	have, err := folderGit(ctx, 30*time.Second, dir, "rev-parse", "--verify", tracking)
+	if err != nil {
+		return err
+	}
+	return g.fetchAsGitHub(ctx, project, dir, remote, branch, have, tracking, hostErr)
+}
+
+// fetchAsGitHub is fetchBranch with the GitHub sign-in, in a container.
+func (g *GitHubRepos) fetchAsGitHub(ctx context.Context, project, dir, remote, branch, have, tracking string, hostErr error) error {
+	spec := "+refs/heads/" + branch + ":" + tracking
 	url, safe, mounts, ok := g.source(remote)
 	login, err := g.signInFor(ctx, project, ok, hostErr)
 	if err != nil {

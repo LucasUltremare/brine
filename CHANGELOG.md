@@ -3,6 +3,14 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- **New sessions start from the remote's latest code** when the project's folder is on the
+  default branch and only behind it, without pressing Update. The folder itself does not
+  move. A folder on another branch, or with commits of its own, is still where its sessions
+  start. Brine waits 5 seconds at most for the remote; offline, sessions start from what was
+  fetched before.
+
 ## 0.4.2 (2026-12-16)
 
 - **Create a GitHub repository from Brine**: **New repository** where you pick a GitHub
