@@ -38,7 +38,8 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
   const [linkTry, setLinkTry] = useState(0);
   /** Bumped to ask for the port list now. */
   const [poke, setPoke] = useState(0);
-  const expiredTries = useRef(0);
+  /** New links asked for after "expired" in the current minute (at most 5). */
+  const expiredTries = useRef({ n: 0, since: 0 });
 
   // The port list, polled: quickly (with backoff) while there is nothing to
   // show, slowly while the site shows.
@@ -117,10 +118,14 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
       const m = readFrameMessage(e, src);
       if (!m) return;
       if (m.state === "expired") {
-        if (expiredTries.current++ < 5) setTimeout(() => setLinkTry((n) => n + 1), backoff(expiredTries.current));
+        const t = expiredTries.current;
+        if (Date.now() - t.since > 60_000) Object.assign(t, { n: 0, since: Date.now() });
+        if (t.n++ < 5) setTimeout(() => setLinkTry((n) => n + 1), backoff(t.n));
+        else setTimeout(() => setLinkTry((n) => n + 1), Math.max(0, t.since + 60_000 - Date.now()));
         return;
       }
-      if (m.state === "ok") expiredTries.current = 0;
+      // The site runs in the frame's origin and can post these too: only a
+      // user action (reload, another port) resets the expired-link budget.
       setFrameState(m.state);
       if (m.state === "no-server" || m.state === "port-closed") setPoke((n) => n + 1);
     };
@@ -129,10 +134,12 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
   }, [src]);
 
   const choose = (p: number) => {
+    expiredTries.current = { n: 0, since: 0 };
     rememberPort(session.id, p);
     setPort(p);
   };
   const reload = () => {
+    expiredTries.current = { n: 0, since: 0 };
     setSrc(null);
     setLinkTry((n) => n + 1);
   };
@@ -167,6 +174,24 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
         ? "port-closed"
         : (linkState ?? (frameState !== "ok" ? frameState : null));
   const canOpen = port !== undefined && info?.state === "ok";
+  const frameUp = canOpen && !portGone;
+
+  // A link opens once: when the frame goes away (port closed, session
+  // paused) and comes back, it needs a fresh one, or it would show "expired".
+  const relink = useRef(false);
+  useEffect(() => {
+    if (!frameUp) {
+      if (src) {
+        relink.current = true;
+        setSrc(null);
+      }
+      return;
+    }
+    if (relink.current) {
+      relink.current = false;
+      setLinkTry((n) => n + 1);
+    }
+  }, [frameUp, src]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--term-bg)]" data-testid="preview">
@@ -230,7 +255,7 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
         </button>
       </div>
       <div className="relative flex min-h-0 flex-1 justify-center overflow-auto">
-        {src && canOpen && !portGone ? (
+        {src && frameUp ? (
           <iframe
             key={src}
             src={src}
