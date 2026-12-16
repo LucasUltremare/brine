@@ -1138,5 +1138,17 @@
   "{0} model": "{0} modelo",
   "{0} models": "{0} modelos",
   "Not reachable": "Não responde",
-  "http://127.0.0.1:1234": "http://127.0.0.1:1234"
+  "http://127.0.0.1:1234": "http://127.0.0.1:1234",
+  "What your account gives you": "O que a sua conta te dá",
+  "What signing in unlocks": "O que o login libera",
+  "Your plan in Brine": "Seu plano no Brine",
+  "Your Saltbe plan shows here, next to your email.": "Seu plano da Saltbe aparece aqui, junto do seu e-mail.",
+  "Your connected devices": "Seus aparelhos conectados",
+  "See where Brine is signed in, and disconnect any of them, on your Saltbe account page.": "Veja onde o Brine está conectado e desconecte qualquer um deles, na página da sua conta Saltbe.",
+  "Cloud environment": "Ambiente na nuvem",
+  "Run Brine sessions on Saltbe’s servers instead of this computer.": "Rode sessões do Brine nos servidores da Saltbe, em vez deste computador.",
+  "Team": "Time",
+  "Invite people to work with you.": "Convide pessoas para trabalhar com você.",
+  "Soon": "Em breve",
+  "Sessions, projects, chat and access from your phone work without an account.": "Sessões, projetos, chat e acesso pelo celular funcionam sem conta."
 }

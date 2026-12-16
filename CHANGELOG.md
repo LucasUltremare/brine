@@ -3,7 +3,7 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
-## Unreleased
+## 0.4.0 (2026-12-15)
 
 - **Settings → Local AI (beta)**, experimental: install any Ollama model by name (such as
   `qwen3:14b`) with a progress bar, one download at a time and cancellable, see and remove
@@ -40,6 +40,7 @@ version is listed as unreleased.
   settings. Repositories are listed and cloned per account, and a cloned project keeps using
   the account it came from. When a project's account is disconnected, its pushes and updates
   stop with an error instead of going out under another account.
+- **Settings → Saltbe account** lists what signing in unlocks, and what is still to come.
 
 ## 0.3.4 (2026-12-15)
 
