@@ -184,9 +184,9 @@ func (s *Service) enter(w http.ResponseWriter, r *http.Request, pport int, hostn
 	// moves on from the preview's own origin.
 	n := nonce()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+n+"'; base-uri 'none'; frame-ancestors "+g.uiOrigin)
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+n+"'; style-src 'nonce-"+n+"'; base-uri 'none'; form-action 'none'; frame-ancestors "+g.uiOrigin)
 	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Brine preview</title>` +
-		`<body style="background:#050d1b"><a id="go" href="` + html.EscapeString(p.path) + `">Open</a>` +
+		`<style nonce="` + n + `">body{background:#050d1b}</style><a id="go" href="` + html.EscapeString(p.path) + `">Open</a>` +
 		`<script nonce="` + n + `">location.replace(document.getElementById("go").getAttribute("href"))</script>`))
 }
 

@@ -65,7 +65,11 @@ type Config struct {
 	ViewersAllowed func(ctx context.Context) bool
 	// HostOK reports whether a host name (no port) may serve previews.
 	HostOK func(hostname string) bool
-	Log    *slog.Logger
+	// UIOrigin is the exact origin of Brine's UI for the scheme and host
+	// name r came on ("http://127.0.0.1:7433"), or "" when unknown. Pages
+	// that answer without a grant may be framed by it, and by nothing else.
+	UIOrigin func(r *http.Request) string
+	Log      *slog.Logger
 }
 
 // States of a preview. The UI shows a message for each (ui/src/lib/preview.ts).

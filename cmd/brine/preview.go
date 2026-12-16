@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -73,8 +74,9 @@ func startPreview(spec, host string, m *session.Manager, be env.Backend, st *sto
 		ViewersAllowed: func(ctx context.Context) bool {
 			return api.PreviewViewers(ctx, st)
 		},
-		HostOK: p.hostOK,
-		Log:    log,
+		HostOK:   p.hostOK,
+		UIOrigin: p.uiOrigin,
+		Log:      log,
 	})
 	for _, l := range lns {
 		srv := &http.Server{Handler: p.svc, ReadHeaderTimeout: 10 * time.Second}
@@ -101,6 +103,54 @@ func (p *previewSetup) hostOK(h string) bool {
 		}
 	}
 	return false
+}
+
+// uiOrigin is the exact origin of the UI for the scheme and host name r came
+// on: what the preview's own pages may be framed by. Never the tunnel's.
+func (p *previewSetup) uiOrigin(r *http.Request) string {
+	h, _, err := net.SplitHostPort(r.Host)
+	if err != nil || !p.hostOK(h) {
+		return ""
+	}
+	nm := p.net.Load()
+	if nm == nil {
+		return ""
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return uiOriginFor(nm.Addresses(), scheme, h)
+}
+
+func uiOriginFor(addrs []netx.Address, scheme, h string) string {
+	lh := strings.ToLower(h)
+	for _, a := range addrs {
+		u, err := url.Parse(a.URL)
+		if err != nil || a.Kind == "tunnel" || u.Scheme != scheme {
+			continue
+		}
+		uh := strings.ToLower(u.Hostname())
+		match := uh == lh ||
+			(a.Kind == "local" && (lh == "localhost" || lh == "::1" || lh == "127.0.0.1")) ||
+			// MagicDNS short name, over plain HTTP.
+			(a.Kind == "tailscale" && !strings.Contains(lh, ".") && strings.HasPrefix(uh, lh+"."))
+		if !match {
+			continue
+		}
+		if u.Port() == "" {
+			return scheme + "://" + bracket(h)
+		}
+		return scheme + "://" + net.JoinHostPort(h, u.Port())
+	}
+	return ""
+}
+
+func bracket(h string) string {
+	if strings.Contains(h, ":") {
+		return "[" + h + "]"
+	}
+	return h
 }
 
 // frames are the preview origins a UI page at r may frame.

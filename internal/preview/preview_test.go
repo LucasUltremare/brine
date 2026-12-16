@@ -151,7 +151,8 @@ func newHarness(t *testing.T, n int) *harness {
 			defer h.mu.Unlock()
 			return h.viewers
 		},
-		HostOK: func(host string) bool { return host == "127.0.0.1" },
+		HostOK:   func(host string) bool { return host == "127.0.0.1" },
+		UIOrigin: func(*http.Request) string { return "http://127.0.0.1:7433" },
 	})
 	for _, l := range ls {
 		srv := &http.Server{Handler: h.s}
@@ -1035,5 +1036,65 @@ func TestPanicStaysInRequest(t *testing.T) {
 	h.mu.Unlock()
 	if _, body := get(t, c, origin+"/"); !strings.HasPrefix(body, "host=") {
 		t.Fatalf("after the panic: %q", body)
+	}
+}
+
+// Session B's pages may be framed by the UI's exact origin, never by session
+// A's preview port (or any other port of the host), and a page for someone
+// without a grant says nothing about the session.
+func TestFramingOnlyByUI(t *testing.T) {
+	h := newHarness(t, 2)
+	h.session("a", store.StatusRunning, "ok")
+	h.session("b", store.StatusRunning, "fixed")
+	port := site(t)
+	c := h.browser("dev1")
+	originA := h.open(c, "a", port, Viewer{DeviceID: "d1"})
+	originB := h.open(c, "b", 5173, Viewer{DeviceID: "d1"})
+	frame := []string{"Sec-Fetch-Dest", "iframe", "Sec-Fetch-Mode", "navigate"}
+	check := func(name string, resp *http.Response, body string, private bool) {
+		t.Helper()
+		csp := strings.Join(resp.Header.Values("Content-Security-Policy"), ", ")
+		var anc []string
+		for _, d := range strings.Split(csp, ";") {
+			if f := strings.Fields(d); len(f) > 0 && f[0] == "frame-ancestors" {
+				anc = append(anc, f[1:]...)
+			}
+		}
+		if len(anc) != 1 || anc[0] != "http://127.0.0.1:7433" {
+			t.Errorf("%s: frame-ancestors %q (CSP %q)", name, anc, csp)
+		}
+		if strings.Contains(csp, originA) || strings.Contains(csp, ":*") {
+			t.Errorf("%s: CSP lets another port frame it: %q", name, csp)
+		}
+		if private && (strings.Contains(body, "5173") || strings.Contains(body, "3000") || strings.Contains(body, "vite")) {
+			t.Errorf("%s: session data for someone without a grant: %q", name, body)
+		}
+	}
+	// No grant: a browser with only Brine's cookie, and a failed enter.
+	stranger := h.browser("dev1")
+	resp, body := get(t, stranger, originB+"/", frame...)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("no grant: %d", resp.StatusCode)
+	}
+	check("no grant", resp, body, true)
+	resp, body = get(t, stranger, originB+EnterPath+"?t=nope", frame...)
+	check("failed enter", resp, body, true)
+	// Requested from A's origin: refused, and still only the UI may frame it.
+	resp, body = get(t, c, originB+"/", append(frame, "Sec-Fetch-Site", "same-site")...)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("from A: %d", resp.StatusCode)
+	}
+	check("from A", resp, body, true)
+	// With the grant: B's state page (nothing on 5173 here) and A's site.
+	resp, body = get(t, c, originB+"/", frame...)
+	check("state page", resp, body, false)
+	resp, body = get(t, c, originA+"/", frame...)
+	check("site", resp, body, false)
+	// The enter page itself.
+	link, _ := h.s.Issue(context.Background(), "a", port, Viewer{DeviceID: "d1"}, "http://127.0.0.1:7433", "/")
+	resp, body = get(t, c, link, frame...)
+	check("enter", resp, body, false)
+	if strings.Contains(body, "style=") {
+		t.Error("inline style the page's CSP blocks")
 	}
 }

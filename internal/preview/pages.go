@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"html"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -117,13 +118,39 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, g *grant, e *Erro
 	_, _ = w.Write([]byte(body))
 }
 
+// uiOrigin is the configured UI origin for r, if it is a plain origin.
+func (s *Service) uiOrigin(r *http.Request) string {
+	if s.cfg.UIOrigin == nil {
+		return ""
+	}
+	o := s.cfg.UIOrigin(r)
+	u, err := url.Parse(o)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.Path != "" || u.RawQuery != "" || u.User != nil || o != u.Scheme+"://"+u.Host {
+		return ""
+	}
+	return o
+}
+
+func (g *grant) frameOrigin() string {
+	if g == nil {
+		return ""
+	}
+	return g.uiOrigin
+}
+
 // page renders the state page and its Content-Security-Policy.
 func (s *Service) page(r *http.Request, g *grant, e *Error) (string, string) {
 	n := nonce()
-	parent := "*" // unknown without a grant; the message says only the state
-	ancestors := "'none'"
-	if g != nil {
-		parent, ancestors = g.uiOrigin, g.uiOrigin
+	parent, ancestors := g.frameOrigin(), g.frameOrigin()
+	if g == nil {
+		// Nobody known asks: say only the state (no ports, no port number),
+		// to the UI of this address alone.
+		e = &Error{State: e.State}
+		parent, ancestors = s.uiOrigin(r), s.uiOrigin(r)
+	}
+	if ancestors == "" {
+		parent, ancestors = "null", "'none'"
 	}
 	num := e.Port
 	if e.State == StateNoPort {
