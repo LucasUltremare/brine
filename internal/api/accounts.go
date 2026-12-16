@@ -204,6 +204,9 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		info := s.Accounts.LoginDone(ctx, id)
 		s.log("sign-in closed", "account", id, "connected", info.Connected, "after", time.Since(started).Round(time.Second))
 		s.publishAccounts(ctx)
+		if accounts.IsGitHub(id) && info.Connected {
+			go s.nameGitHub()
+		}
 	}
 	bin, args, env, err := be.RunCommand(spec)
 	if err != nil {
@@ -288,5 +291,8 @@ func (s *Server) signInDone(w http.ResponseWriter, r *http.Request) {
 	}
 	info := s.Accounts.LoginDone(r.Context(), id)
 	s.publishAccounts(r.Context())
+	if accounts.IsGitHub(id) && info.Connected {
+		go s.nameGitHub()
+	}
 	writeJSON(w, 200, info)
 }

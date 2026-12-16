@@ -32,8 +32,8 @@ func (g *prFake) Exec(_ context.Context, name string, argv []string, o env.ExecO
 
 func newPRPub(res execx.Result) (*Publisher, *prFake) {
 	g := &prFake{fake: &fake{state: map[string]env.Container{}, specs: map[string]env.Spec{}}, res: res}
-	return &Publisher{Backend: g, Image: "img", Instance: "i", GitHubDir: "/data/gh",
-		SignedIn: func(context.Context) bool { return true }}, g
+	return &Publisher{Backend: g, Image: "img", Instance: "i",
+		GitHub: func(context.Context, string, string) (string, error) { return "/data/gh", nil }}, g
 }
 
 func TestParsePRURL(t *testing.T) {
@@ -95,7 +95,7 @@ func TestOpenPR(t *testing.T) {
 	if _, err := p.OpenPR(ctx, x, plan, PROptions{Title: "a\nb"}); err == nil {
 		t.Fatal("multi-line title accepted")
 	}
-	p.SignedIn = func(context.Context) bool { return false }
+	p.GitHub = nil
 	if _, err := p.OpenPR(ctx, x, plan, PROptions{Title: "t"}); err == nil || !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("no sign-in: %v", err)
 	}

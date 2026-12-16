@@ -52,8 +52,9 @@ func notSignedIn(out string) bool {
 // It runs in a short-lived container with only the sign-in mounted. gh is
 // told the repository, branches and text, so it needs no clone at all.
 func (p *Publisher) OpenPR(ctx context.Context, x store.Session, plan PublishPlan, o PROptions) (string, error) {
-	if p.Remote == nil && (p.SignedIn == nil || !p.SignedIn(ctx)) {
-		return "", errors.New("GitHub is not connected: sign in under Settings → Accounts → GitHub")
+	mounts, err := p.signIn(ctx, x)
+	if err != nil {
+		return "", err
 	}
 	if plan.ToDefault {
 		return "", fmt.Errorf("%s is the default branch; a pull request needs a branch of its own", plan.To)
@@ -77,10 +78,6 @@ func (p *Publisher) OpenPR(ctx context.Context, x store.Session, plan PublishPla
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	name := "brine-l-" + hex.EncodeToString(b)
-	var mounts []env.Mount
-	if p.GitHubDir != "" {
-		mounts = append(mounts, env.Mount{Source: p.GitHubDir, Target: "/home/brine/.config/gh"})
-	}
 	spec := env.Spec{
 		Name: name, Image: p.Image, Hostname: "brine-publish",
 		Labels:    map[string]string{env.LabelLogin: "publish", env.LabelInstance: p.Instance},

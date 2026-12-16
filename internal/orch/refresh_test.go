@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,7 +69,7 @@ func TestUpdateProject(t *testing.T) {
 	w := newRefreshWorld(t, t.TempDir())
 	g, be := newGitHubRepos(t, false)
 
-	u, err := g.UpdateProject(ctx, w.folder, DivergedAsk)
+	u, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk)
 	if err != nil || u.Commits != 0 || u.Old != u.New || u.Branch != "main" {
 		t.Fatalf("up to date: %+v %v", u, err)
 	}
@@ -83,7 +84,7 @@ func TestUpdateProject(t *testing.T) {
 	}
 	// Files git does not know do not stop it.
 	write(t, filepath.Join(w.folder, "notes.txt"), "mine")
-	u, err = g.UpdateProject(ctx, w.folder, DivergedAsk)
+	u, err = g.UpdateProject(ctx, "", w.folder, DivergedAsk)
 	if err != nil || u.Commits != 2 || u.New != head || testGit(t, w.folder, "rev-parse", "HEAD") != head {
 		t.Fatalf("update: %+v %v", u, err)
 	}
@@ -100,7 +101,7 @@ func TestUpdateProject(t *testing.T) {
 	// Changes that are not committed: nothing moves.
 	w.push(t, "a.txt", "four")
 	write(t, filepath.Join(w.folder, "a.txt"), "my edit")
-	if _, err := g.UpdateProject(ctx, w.folder, DivergedAsk); !errors.Is(err, ErrCannotUpdate) || !strings.Contains(err.Error(), "not committed") {
+	if _, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk); !errors.Is(err, ErrCannotUpdate) || !strings.Contains(err.Error(), "not committed") {
 		t.Fatalf("dirty folder: %v", err)
 	}
 	if read(t, filepath.Join(w.folder, "a.txt")) != "my edit" || testGit(t, w.folder, "rev-parse", "HEAD") != head {
@@ -110,7 +111,7 @@ func TestUpdateProject(t *testing.T) {
 	// Commits of its own, and others on the remote: nothing moves either.
 	testGit(t, w.folder, "commit", "-qam", "mine")
 	mine := testGit(t, w.folder, "rev-parse", "HEAD")
-	if _, err := g.UpdateProject(ctx, w.folder, DivergedAsk); !errors.Is(err, ErrCannotUpdate) || !strings.Contains(err.Error(), "only in its folder") {
+	if _, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk); !errors.Is(err, ErrCannotUpdate) || !strings.Contains(err.Error(), "only in its folder") {
 		t.Fatalf("diverged folder: %v", err)
 	}
 	if testGit(t, w.folder, "rev-parse", "HEAD") != mine {
@@ -120,7 +121,7 @@ func TestUpdateProject(t *testing.T) {
 	// An untracked file in the way is not overwritten.
 	testGit(t, w.folder, "reset", "-q", "--hard", "origin/main")
 	w.push(t, "notes.txt", "theirs")
-	if _, err := g.UpdateProject(ctx, w.folder, DivergedAsk); !errors.Is(err, ErrCannotUpdate) {
+	if _, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk); !errors.Is(err, ErrCannotUpdate) {
 		t.Fatalf("untracked file in the way: %v", err)
 	}
 	if read(t, filepath.Join(w.folder, "notes.txt")) != "mine" {
@@ -128,12 +129,12 @@ func TestUpdateProject(t *testing.T) {
 	}
 
 	testGit(t, w.folder, "checkout", "-q", "--detach")
-	if _, err := g.UpdateProject(ctx, w.folder, DivergedAsk); !errors.Is(err, ErrCannotUpdate) {
+	if _, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk); !errors.Is(err, ErrCannotUpdate) {
 		t.Fatalf("detached: %v", err)
 	}
 	testGit(t, w.folder, "checkout", "-q", "main")
 	testGit(t, w.folder, "remote", "remove", "origin")
-	if _, err := g.UpdateProject(ctx, w.folder, DivergedAsk); !errors.Is(err, ErrCannotUpdate) {
+	if _, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk); !errors.Is(err, ErrCannotUpdate) {
 		t.Fatalf("no origin: %v", err)
 	}
 }
@@ -185,23 +186,23 @@ func TestUpdatePrivateProject(t *testing.T) {
 	w := newRefreshWorld(t, t.TempDir())
 	signedIn := false
 	be := &shFake{fake: &fake{state: map[string]env.Container{}, specs: map[string]env.Spec{}}}
-	g := &GitHubRepos{Backend: be, Image: "brine-base:dev", Instance: "i-test", GitHubDir: t.TempDir(),
-		Dir: filepath.Join(t.TempDir(), "repos"), SignedIn: func(context.Context) bool { return signedIn },
+	g := &GitHubRepos{Backend: be, Image: "brine-base:dev", Instance: "i-test", GitHub: signIns(func() bool { return signedIn }),
+		Dir:        filepath.Join(t.TempDir(), "repos"),
 		testRemote: &env.Mount{Source: w.remote, Target: "/remote"}}
 	// Nothing listens there: git on this computer fails.
 	testGit(t, w.folder, "remote", "set-url", "origin", filepath.Join(filepath.Dir(w.remote), "gone.git"))
 	head := w.push(t, "a.txt", "two")
 
-	if _, err := g.UpdateProject(ctx, w.folder, DivergedAsk); err == nil || be.runs != 0 {
+	if _, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk); err == nil || be.runs != 0 {
 		t.Fatalf("signed out: %v, %d runs", err, be.runs)
 	}
 	private := errors.New("git ls-remote: fatal: could not read Username for 'https://github.com': terminal prompts disabled")
-	if _, err := g.ListHeads(ctx, "https://github.com/octo/private.git", private); !errors.Is(err, ErrNotSignedIn) {
+	if _, err := g.ListHeads(ctx, "", "https://github.com/octo/private.git", private); !errors.Is(err, ErrNotSignedIn) {
 		t.Fatalf("signed out, private: %v", err)
 	}
 
 	signedIn = true
-	u, err := g.UpdateProject(ctx, w.folder, DivergedAsk)
+	u, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk)
 	if err != nil || u.New != head || u.Commits != 1 || read(t, filepath.Join(w.folder, "a.txt")) != "two" {
 		t.Fatalf("update: %+v %v", u, err)
 	}
@@ -214,10 +215,13 @@ func TestUpdatePrivateProject(t *testing.T) {
 		}
 	}
 	// Again: nothing new, so no bundle.
-	if u, err = g.UpdateProject(ctx, w.folder, DivergedAsk); err != nil || u.Commits != 0 {
+	if u, err = g.UpdateProject(ctx, "", w.folder, DivergedAsk); err != nil || u.Commits != 0 {
 		t.Fatalf("up to date: %+v %v", u, err)
 	}
-	out, err := g.ListHeads(ctx, "https://github.com/octo/private.git", private)
+	out, err := g.ListHeads(ctx, "p-work", "https://github.com/octo/private.git", private)
+	if !slices.ContainsFunc(be.spec.Mounts, func(m env.Mount) bool { return m.Source == "/gh/p-work" }) {
+		t.Fatalf("not the project's account: %+v", be.spec.Mounts)
+	}
 	if err != nil || !strings.Contains(out, "ref: refs/heads/main\tHEAD") || !strings.Contains(out, head+"\trefs/heads/main") {
 		t.Fatalf("heads: %q %v", out, err)
 	}
@@ -229,7 +233,7 @@ func TestUpdatePrivateProject(t *testing.T) {
 	// Elsewhere than GitHub the sign-in is of no use.
 	g.testRemote = nil
 	runs := be.runs
-	if _, err := g.ListHeads(ctx, "https://git.example.test/a/b.git", private); err != private || be.runs != runs {
+	if _, err := g.ListHeads(ctx, "", "https://git.example.test/a/b.git", private); err != private || be.runs != runs {
 		t.Fatalf("not GitHub: %v", err)
 	}
 }
@@ -269,19 +273,19 @@ func TestUpdateProjectIntegration(t *testing.T) {
 	if err := os.Mkdir(gh, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	g := &GitHubRepos{Backend: be, Image: image, Instance: "i-test", GitHubDir: gh, Dir: filepath.Join(dir, "data", "repos"),
-		SignedIn:   func(context.Context) bool { return true },
+	g := &GitHubRepos{Backend: be, Image: image, Instance: "i-test", Dir: filepath.Join(dir, "data", "repos"),
+		GitHub:     func(context.Context, string, string) (string, error) { return gh, nil },
 		testRemote: &env.Mount{Source: w.remote, Target: "/remote"}}
 	testGit(t, w.folder, "remote", "set-url", "origin", filepath.Join(dir, "gone.git"))
 	head := w.push(t, "a.txt", "two")
-	u, err := g.UpdateProject(ctx, w.folder, DivergedAsk)
+	u, err := g.UpdateProject(ctx, "", w.folder, DivergedAsk)
 	if err != nil || u.New != head || u.Commits != 1 {
 		t.Fatalf("update: %+v %v", u, err)
 	}
-	if u, err = g.UpdateProject(ctx, w.folder, DivergedAsk); err != nil || u.Commits != 0 {
+	if u, err = g.UpdateProject(ctx, "", w.folder, DivergedAsk); err != nil || u.Commits != 0 {
 		t.Fatalf("up to date: %+v %v", u, err)
 	}
-	if out, err := g.ListHeads(ctx, "", errors.New("no")); err != nil || !strings.Contains(out, head) {
+	if out, err := g.ListHeads(ctx, "", "", errors.New("no")); err != nil || !strings.Contains(out, head) {
 		t.Fatalf("heads: %q %v", out, err)
 	}
 }

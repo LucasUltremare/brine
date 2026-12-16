@@ -66,8 +66,9 @@ git bundle create -q /out/.brine/import.bundle --all
 // there (session.ApplyImport). The session never sees the GitHub sign-in.
 func (p *Publisher) Import(ctx context.Context, x store.Session, sources []ImportSource) (Imported, error) {
 	var got Imported
-	if p.Remote == nil && (p.SignedIn == nil || !p.SignedIn(ctx)) {
-		return got, errors.New("GitHub is not connected: sign in under Settings → Accounts → GitHub")
+	login, err := p.signIn(ctx, x)
+	if err != nil {
+		return got, err
 	}
 	plan, err := p.Plan(ctx, x, "")
 	if err != nil {
@@ -94,9 +95,7 @@ func (p *Publisher) Import(ctx context.Context, x store.Session, sources []Impor
 		}
 		argv = append(argv, s.Name, dir, s.Branch)
 	}
-	if p.GitHubDir != "" {
-		mounts = append(mounts, env.Mount{Source: p.GitHubDir, Target: "/home/brine/.config/gh"})
-	}
+	mounts = append(mounts, login...)
 	if plan.mount != nil {
 		mounts = append(mounts, *plan.mount)
 	}

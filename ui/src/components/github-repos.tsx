@@ -1,25 +1,38 @@
 import { cn } from "../brand";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAccounts } from "../lib/accounts";
 import { api, type GitHubRepo } from "../lib/api";
+import { githubAccounts, githubLabel } from "../lib/github";
 import { ago } from "../lib/sessions";
 import { Icon } from "./icons";
 import { Sheet } from "./sheet";
 
-/** The repositories the GitHub sign-in can reach, fetched once per mount. */
-export function useGitHubRepos() {
+/** The repositories a GitHub account can reach (null: not known yet which), fetched once per account. */
+export function useGitHubRepos(account: string | null) {
   const [repos, setRepos] = useState<GitHubRepo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const load = useCallback((refresh = false) => {
-    setLoading(true);
-    setError(null);
-    api
-      .githubRepos(refresh)
-      .then((r) => setRepos(r.repos))
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => load(), [load]);
+  // Answers for an account that is no longer the one shown are dropped.
+  const asked = useRef(0);
+  const load = useCallback(
+    (refresh = false) => {
+      if (!account) return;
+      const n = ++asked.current;
+      const now = () => n === asked.current;
+      setLoading(true);
+      setError(null);
+      api
+        .githubRepos(account, refresh)
+        .then((r) => now() && setRepos(r.repos))
+        .catch((e: Error) => now() && setError(e.message))
+        .finally(() => now() && setLoading(false));
+    },
+    [account],
+  );
+  useEffect(() => {
+    setRepos(null);
+    load();
+  }, [load]);
   return { repos, error, loading, reload: () => load(true) };
 }
 
@@ -41,13 +54,33 @@ export function GitHubRepoPicker({
   selected?: string | null;
   onSelect?: (r: GitHubRepo) => void;
 }) {
-  const { repos, error, loading, reload } = useGitHubRepos();
+  const accounts = githubAccounts(useAccounts());
+  const [chosen, setChosen] = useState<string | null>(null);
+  const account = (accounts.find((a) => a.id === chosen) ?? accounts.find((a) => a.default))?.id ?? null;
+  const { repos, error, loading, reload } = useGitHubRepos(account);
   const [q, setQ] = useState("");
   const shown = useMemo(() => (repos ?? []).filter((r) => !r.archived && repoMatches(r, q)), [repos, q]);
+
+  const which =
+    accounts.length > 1 ? (
+      <select
+        className="field"
+        aria-label="GitHub account"
+        value={account ?? ""}
+        onChange={(e) => setChosen(e.target.value)}
+      >
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>
+            {githubLabel(a)}
+          </option>
+        ))}
+      </select>
+    ) : null;
 
   if (error)
     return (
       <div className="space-y-3">
+        {which}
         <div className="note bad">
           <Icon name="warn" size={15} />
           <span>{error}</span>
@@ -60,6 +93,7 @@ export function GitHubRepoPicker({
 
   return (
     <div className="space-y-2">
+      {which}
       <div className="flex items-center gap-1.5">
         <label className="relative min-w-0 flex-1">
           <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[var(--t4)]">

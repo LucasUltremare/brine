@@ -86,6 +86,7 @@ Devices and network:
 Accounts (Claude, Codex, Gemini, Antigravity, GitHub):
   brine accounts             list them
   brine accounts connect claude|codex|github   run the official sign-in here
+  brine accounts add github                    connect one more GitHub account
   brine accounts token claude | key claude|codex|gemini|antigravity   paste a token or API key (hidden)
   brine accounts disconnect NAME
 
@@ -361,14 +362,10 @@ func up(args []string) error {
 			return append(vlt.Values(ctx), tokens.External(ctx), token)
 		}}
 	defer mem.Close()
-	githubSignedIn := func(ctx context.Context) bool {
-		i, err := accts.Get(ctx, "github")
-		return err == nil && i.Connected
-	}
 	publisher := &orch.Publisher{Backend: be, Image: *image, Instance: session.InstanceID(data), St: st,
-		GitHubDir: accts.Dir("github"), SignedIn: githubSignedIn}
+		GitHub: accts.GitHubDir}
 	githubRepos := &orch.GitHubRepos{Backend: be, Image: *image, Instance: session.InstanceID(data),
-		GitHubDir: accts.Dir("github"), SignedIn: githubSignedIn, Dir: filepath.Join(data, "repos")}
+		GitHub: accts.GitHubDir, Dir: filepath.Join(data, "repos")}
 	// Tasks: queued ones start while sessions are under the cap; running ones
 	// are watched until they come back for review (internal/tasks).
 	scheduler := &tasks.Scheduler{St: st, S: tasks.ManagerSessions{M: m}, Events: hub, Log: log, Audit: gate.Audit,

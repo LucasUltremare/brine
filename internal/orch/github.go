@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LucasUltremare/brine/internal/accounts"
 	"github.com/LucasUltremare/brine/internal/env"
 	"github.com/LucasUltremare/brine/internal/execx"
 )
@@ -26,20 +26,35 @@ type GitHubRepos struct {
 	Backend  env.Backend
 	Image    string
 	Instance string
-	// GitHubDir is the GitHub sign-in folder (Settings → Accounts).
-	GitHubDir string
-	// SignedIn reports whether that sign-in exists.
-	SignedIn func(ctx context.Context) bool
+	// GitHub finds the sign-in folder to use (Settings → Accounts).
+	GitHub GitHubDir
 	// Dir is where clones go: Dir/owner/repo.
 	Dir string
 
 	mu       sync.Mutex
-	cache    []Repo
-	cachedAt time.Time
+	cache    map[string]repoCache // by sign-in folder
 	cloning  map[string]bool
 	updating map[string]bool // project folders being updated (refresh.go)
 
 	testRemote *env.Mount // tests: a local repository in GitHub's place
+}
+
+type repoCache struct {
+	repos []Repo
+	at    time.Time
+}
+
+// GitHubDir finds the folder of a GitHub sign-in: account's, or with "" the
+// one project uses (its choice, else the default account). The error is
+// ErrNotSignedIn, possibly with more to say. It is
+// accounts.Manager.GitHubDir.
+type GitHubDir func(ctx context.Context, project, account string) (string, error)
+
+func (f GitHubDir) dir(ctx context.Context, project, account string) (string, error) {
+	if f == nil {
+		return "", ErrNotSignedIn
+	}
+	return f(ctx, project, account)
 }
 
 // Repo is one repository.
@@ -54,7 +69,7 @@ type Repo struct {
 }
 
 // ErrNotSignedIn: GitHub is not connected.
-var ErrNotSignedIn = errors.New("GitHub is not connected: sign in under Settings → Accounts → GitHub")
+var ErrNotSignedIn = accounts.ErrGitHubOff
 
 const (
 	repoCacheFor = time.Minute
@@ -88,19 +103,20 @@ var listCmd = []string{"gh", "api", "--paginate",
 	"--jq", `.[] | {full_name, description, private, fork, archived, default_branch, pushed_at}`,
 	"user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member"}
 
-// List returns the repositories, cached for a minute unless refresh.
-func (g *GitHubRepos) List(ctx context.Context, refresh bool) ([]Repo, error) {
-	if g.SignedIn == nil || !g.SignedIn(ctx) {
-		return nil, ErrNotSignedIn
+// List returns the repositories an account ("": the default) can reach,
+// cached for a minute unless refresh.
+func (g *GitHubRepos) List(ctx context.Context, account string, refresh bool) ([]Repo, error) {
+	dir, err := g.GitHub.dir(ctx, "", account)
+	if err != nil {
+		return nil, err
 	}
 	g.mu.Lock()
-	if !refresh && g.cache != nil && time.Since(g.cachedAt) < repoCacheFor {
-		rs := g.cache
-		g.mu.Unlock()
-		return rs, nil
-	}
+	c, ok := g.cache[dir]
 	g.mu.Unlock()
-	r, err := g.run(ctx, nil, listCmd, 2*time.Minute)
+	if ok && !refresh && time.Since(c.at) < repoCacheFor {
+		return c.repos, nil
+	}
+	r, err := g.run(ctx, dir, nil, listCmd, 2*time.Minute)
 	if err != nil {
 		return nil, err
 	}
@@ -112,9 +128,32 @@ func (g *GitHubRepos) List(ctx context.Context, refresh bool) ([]Repo, error) {
 		return nil, err
 	}
 	g.mu.Lock()
-	g.cache, g.cachedAt = rs, time.Now()
+	if g.cache == nil {
+		g.cache = map[string]repoCache{}
+	}
+	g.cache[dir] = repoCache{repos: rs, at: time.Now()}
 	g.mu.Unlock()
 	return rs, nil
+}
+
+// Login asks GitHub for an account's user name, and forgets the list cached
+// for it: the sign-in may be someone else's now.
+func (g *GitHubRepos) Login(ctx context.Context, account string) (string, error) {
+	dir, err := g.GitHub.dir(ctx, "", account)
+	if err != nil {
+		return "", err
+	}
+	g.mu.Lock()
+	delete(g.cache, dir)
+	g.mu.Unlock()
+	r, err := g.run(ctx, dir, nil, []string{"gh", "api", "--jq", ".login", "user"}, time.Minute)
+	if err != nil {
+		return "", err
+	}
+	if r.Code != 0 {
+		return "", fmt.Errorf("GitHub: %s", lastLines(string(r.Stderr)+string(r.Stdout), 3))
+	}
+	return strings.TrimSpace(string(r.Stdout)), nil
 }
 
 func parseRepos(out []byte) ([]Repo, error) {
@@ -145,14 +184,15 @@ git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-
   clone -q "https://github.com/$1.git" /workspace 2>&1
 `
 
-// Clone clones full (owner/repo) into Path(full) and returns that path. An
-// existing clone is returned as it is.
-func (g *GitHubRepos) Clone(ctx context.Context, full string) (string, error) {
+// Clone clones full (owner/repo) into Path(full) with an account ("": the
+// default) and returns that path. An existing clone is returned as it is.
+func (g *GitHubRepos) Clone(ctx context.Context, account, full string) (string, error) {
 	if !ValidRepo(full) {
 		return "", fmt.Errorf("%q is not an owner/repository name", full)
 	}
-	if g.SignedIn == nil || !g.SignedIn(ctx) {
-		return "", ErrNotSignedIn
+	login, err := g.GitHub.dir(ctx, "", account)
+	if err != nil {
+		return "", err
 	}
 	dest := g.Path(full)
 	if fi, err := os.Stat(filepath.Join(dest, ".git")); err == nil && fi.IsDir() {
@@ -180,7 +220,7 @@ func (g *GitHubRepos) Clone(ctx context.Context, full string) (string, error) {
 	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return "", err
 	}
-	r, err := g.run(ctx, []env.Mount{{Source: dest, Target: env.Workdir}},
+	r, err := g.run(ctx, login, []env.Mount{{Source: dest, Target: env.Workdir}},
 		[]string{"sh", "-c", cloneScript, "sh", full}, 10*time.Minute)
 	if err == nil && r.Code != 0 {
 		err = fmt.Errorf("could not clone %s: %s", full, lastLines(string(r.Stdout)+string(r.Stderr), 6))
@@ -192,12 +232,13 @@ func (g *GitHubRepos) Clone(ctx context.Context, full string) (string, error) {
 	return dest, nil
 }
 
-// run executes argv in a fresh container with the GitHub sign-in mounted.
-func (g *GitHubRepos) run(ctx context.Context, mounts []env.Mount, argv []string, timeout time.Duration) (execx.Result, error) {
+// run executes argv in a fresh container with the GitHub sign-in in the
+// folder login mounted.
+func (g *GitHubRepos) run(ctx context.Context, login string, mounts []env.Mount, argv []string, timeout time.Duration) (execx.Result, error) {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	name := "brine-l-" + hex.EncodeToString(b)
-	mounts = append(mounts, env.Mount{Source: g.GitHubDir, Target: "/home/brine/.config/gh"})
+	mounts = append(mounts, env.Mount{Source: login, Target: "/home/brine/.config/gh"})
 	spec := env.Spec{
 		Name: name, Image: g.Image, Hostname: "brine-github",
 		Labels:    map[string]string{env.LabelLogin: "github-repos", env.LabelInstance: g.Instance},

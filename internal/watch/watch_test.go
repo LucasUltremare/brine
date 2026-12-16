@@ -419,7 +419,7 @@ func TestBehindAndPrivateRemote(t *testing.T) {
 	}
 	var asked string
 	answer := error(nil)
-	wt.ReadRemote = func(_ context.Context, remote string, err error) (string, error) {
+	wt.ReadRemote = func(_ context.Context, _, remote string, err error) (string, error) {
 		asked = remote
 		if err == nil {
 			t.Error("git's error is missing")

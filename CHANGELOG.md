@@ -3,6 +3,14 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- **Several GitHub accounts**: connect more than one under Settings → Accounts → GitHub (or
+  `brine accounts add github`), pick the default, and choose another for a project in its
+  settings. Repositories are listed and cloned per account, and a cloned project keeps using
+  the account it came from. When a project's account is disconnected, its pushes and updates
+  stop with an error instead of going out under another account.
+
 ## 0.3.4 (2026-12-15)
 
 - Subtle motion: pages, lists and the chat fade and slide in. Off when the system asks for

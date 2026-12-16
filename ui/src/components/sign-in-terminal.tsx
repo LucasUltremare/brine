@@ -3,7 +3,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
-import { wsURL, type AccountID } from "../lib/api";
+import { wsURL } from "../lib/api";
 import { signInLink } from "../lib/sign-in-link";
 import { Icon } from "./icons";
 import { terminalTheme } from "./term-theme";
@@ -21,7 +21,8 @@ export default function SignInTerminal({
   onEnd,
   codeField,
 }: {
-  account: AccountID;
+  /** An account's id, or one more GitHub sign-in ("github-1a2b3c4d"). */
+  account: string;
   onEnd: () => void;
   /** Shows a field for the code the sign-in page gives back; it is typed into the terminal with Enter. */
   codeField?: string;

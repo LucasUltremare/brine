@@ -26,16 +26,27 @@ type Publisher struct {
 	Backend  env.Backend
 	Image    string
 	Instance string
-	// GitHubDir is the GitHub sign-in folder (Settings → Accounts).
-	GitHubDir string
-	// SignedIn reports whether that sign-in exists.
-	SignedIn func(ctx context.Context) bool
+	// GitHub finds the sign-in folder a project uses (Settings → Accounts).
+	GitHub GitHubDir
 	// Remote overrides the push URL (tests): returns the URL and an extra
 	// mount for it.
 	Remote func(ctx context.Context, x store.Session) (string, *env.Mount, error)
 	// SafeDirs are extra git safe.directory entries (tests: a local remote).
 	SafeDirs []string
 	St       *store.Store
+}
+
+// signIn mounts the GitHub account of x's project (nothing for the tests'
+// local remote).
+func (p *Publisher) signIn(ctx context.Context, x store.Session) ([]env.Mount, error) {
+	if p.Remote != nil {
+		return nil, nil
+	}
+	dir, err := p.GitHub.dir(ctx, x.ProjectID, "")
+	if err != nil {
+		return nil, err
+	}
+	return []env.Mount{{Source: dir, Target: "/home/brine/.config/gh"}}, nil
 }
 
 // PublishPlan says where a push goes.
@@ -175,16 +186,14 @@ func nothingNew(branch, def string) error {
 
 // Push publishes. The result is git's porcelain summary.
 func (p *Publisher) Push(ctx context.Context, x store.Session, plan PublishPlan) (string, error) {
-	if p.Remote == nil && (p.SignedIn == nil || !p.SignedIn(ctx)) {
-		return "", errors.New("GitHub is not connected: sign in under Settings → Accounts → GitHub")
+	login, err := p.signIn(ctx, x)
+	if err != nil {
+		return "", err
 	}
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	name := "brine-l-" + hex.EncodeToString(b)
-	mounts := []env.Mount{{Source: x.ClonePath, Target: env.Workdir, ReadOnly: true}}
-	if p.GitHubDir != "" {
-		mounts = append(mounts, env.Mount{Source: p.GitHubDir, Target: "/home/brine/.config/gh"})
-	}
+	mounts := append([]env.Mount{{Source: x.ClonePath, Target: env.Workdir, ReadOnly: true}}, login...)
 	if plan.mount != nil {
 		mounts = append(mounts, *plan.mount)
 	}

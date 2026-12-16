@@ -3,7 +3,8 @@ import { modelLabel } from "../lib/models";
 import { Cube } from "../brand";
 import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useAccounts } from "../lib/accounts";
-import { api, type Account, type AccountID, type AccountMethod, type GitHubRepo } from "../lib/api";
+import { api, type Account, type AccountID, type AccountMethod, type GitHubAccount, type GitHubRepo } from "../lib/api";
+import { githubAccounts, githubLabel, githubTwice, nextGitHubID } from "../lib/github";
 import { CLI_COLOR } from "./cli-cube";
 import { ConfirmSheet, NewSessionSheet } from "./dialogs";
 import { GitHubReposSheet } from "./github-repos";
@@ -50,90 +51,140 @@ export function AccountsPanel({ onError, compact }: { onError: (m: string) => vo
   const list = useAccounts(onError);
   const [open, setOpen] = useState<Account | null>(null);
   const [drop, setDrop] = useState<Account | null>(null);
+  // The GitHub sign-in being opened or dropped, when it is one of several.
+  const [slot, setSlot] = useState("github");
   const [repos, setRepos] = useState(false);
   const [startOn, setStartOn] = useState<GitHubRepo | null>(null);
   if (!list) return <div className="card h-40 animate-pulse" aria-busy="true" />;
-  const current = (a: Account | null) => (a ? (list.find((x) => x.id === a.id) ?? a) : null);
+  const gh = githubAccounts(list);
+  const current = (a: Account | null) => {
+    const now = a ? (list.find((x) => x.id === a.id) ?? a) : null;
+    if (now?.id !== "github") return now;
+    const one = gh.find((x) => x.id === slot);
+    return { ...now, connected: !!one, connected_at: one?.connected_at };
+  };
+  const signInGitHub = (a: Account, id: string) => {
+    setSlot(id);
+    setOpen(a);
+  };
+  const dropped = drop?.id === "github" ? gh.find((x) => x.id === slot) : undefined;
+  const orphans = dropped ? Object.values(drop?.projects ?? {}).filter((id) => id === dropped.id).length : 0;
   return (
     <>
       <section className="card divide">
         {list.map((a) => (
-          <div key={a.id} className="srow">
-            <AccountMark id={a.id} size={compact ? 26 : 30} />
-            <div className="min-w-0 flex-1">
-              <p className="h3 flex items-center gap-2 text-[13.5px] whitespace-nowrap">
-                {a.name}
-                {a.connected ? (
-                  <span className="chip working sm">
-                    <i className="dot" />
-                    Connected
-                  </span>
+          <div key={a.id}>
+            <div className="srow">
+              <AccountMark id={a.id} size={compact ? 26 : 30} />
+              <div className="min-w-0 flex-1">
+                <p className="h3 flex items-center gap-2 text-[13.5px] whitespace-nowrap">
+                  {a.name}
+                  {a.connected ? (
+                    <span className="chip working sm">
+                      <i className="dot" />
+                      Connected
+                    </span>
+                  ) : null}
+                </p>
+                <div className="sub mt-0.5">
+                  {a.connected && a.id === "github" ? (
+                    gh.length > 1 ? (
+                      `${gh.length} accounts. Projects use the default one unless you choose another in their settings.`
+                    ) : (
+                      "Each project can use a different account."
+                    )
+                  ) : a.connected ? (
+                    <span className="mono text-[11.5px]">
+                      {METHOD_LABEL[a.method ?? "device"]}
+                      {a.id === "codex" && a.method === "device" ? " with ChatGPT" : ""}
+                      {a.fingerprint ? ` · ${a.fingerprint}` : ""}
+                      {a.connected_at ? (
+                        <span className="hidden sm:inline"> · since {since(a.connected_at)}</span>
+                      ) : null}
+                    </span>
+                  ) : compact ? null : (
+                    ABOUT[a.id]
+                  )}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {a.connected && a.models?.length ? (
+                  <label className="flex items-center">
+                    <span className="sr-only">Model for new {a.name} sessions</span>
+                    <select
+                      className="field h-8 w-auto text-[12.5px]"
+                      title="Model for new sessions"
+                      value={a.model || "default"}
+                      onChange={(e) =>
+                        void api.setAccountModel(a.id, e.target.value).catch((err: Error) => onError(err.message))
+                      }
+                    >
+                      {a.models.map((m) => (
+                        <option key={m} value={m}>
+                          {modelLabel(m)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 ) : null}
-              </p>
-              <div className="sub mt-0.5">
                 {a.connected ? (
-                  <span className="mono text-[11.5px]">
-                    {METHOD_LABEL[a.method ?? "device"]}
-                    {a.id === "codex" && a.method === "device" ? " with ChatGPT" : ""}
-                    {a.fingerprint ? ` · ${a.fingerprint}` : ""}
-                    {a.connected_at ? <span className="hidden sm:inline"> · since {since(a.connected_at)}</span> : null}
-                  </span>
-                ) : compact ? null : (
-                  ABOUT[a.id]
+                  <>
+                    {a.id === "github" ? (
+                      <>
+                        <button type="button" className="btn sm" onClick={() => setRepos(true)}>
+                          Repositories
+                        </button>
+                        <button type="button" className="btn sm" onClick={() => signInGitHub(a, nextGitHubID(gh))}>
+                          Add account
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button type="button" className="btn sm" onClick={() => setOpen(a)}>
+                          Change
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn hidden sm:inline-flex"
+                          aria-label={`Disconnect ${a.name}`}
+                          onClick={() => setDrop(a)}
+                        >
+                          <Icon name="x" size={15} />
+                        </button>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn primary sm"
+                    onClick={() => (a.id === "github" ? signInGitHub(a, "github") : setOpen(a))}
+                  >
+                    Connect
+                  </button>
                 )}
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {a.connected && a.models?.length ? (
-                <label className="flex items-center">
-                  <span className="sr-only">Model for new {a.name} sessions</span>
-                  <select
-                    className="field h-8 w-auto text-[12.5px]"
-                    title="Model for new sessions"
-                    value={a.model || "default"}
-                    onChange={(e) =>
-                      void api.setAccountModel(a.id, e.target.value).catch((err: Error) => onError(err.message))
-                    }
-                  >
-                    {a.models.map((m) => (
-                      <option key={m} value={m}>
-                        {modelLabel(m)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-              {a.connected ? (
-                <>
-                  {a.id === "github" ? (
-                    <button type="button" className="btn sm" onClick={() => setRepos(true)}>
-                      Repositories
-                    </button>
-                  ) : null}
-                  <button type="button" className="btn sm" onClick={() => setOpen(a)}>
-                    Change
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn hidden sm:inline-flex"
-                    aria-label={`Disconnect ${a.name}`}
-                    onClick={() => setDrop(a)}
-                  >
-                    <Icon name="x" size={15} />
-                  </button>
-                </>
-              ) : (
-                <button type="button" className="btn primary sm" onClick={() => setOpen(a)}>
-                  Connect
-                </button>
-              )}
-            </div>
+            {a.id === "github" && gh.length > 0 ? (
+              <GitHubAccounts
+                accounts={gh}
+                onDefault={(id) => void api.setGitHubDefault(id).catch((e: Error) => onError(e.message))}
+                onSignIn={(id) => signInGitHub(a, id)}
+                onDrop={(id) => {
+                  setSlot(id);
+                  setDrop(a);
+                }}
+              />
+            ) : null}
           </div>
         ))}
       </section>
       {open ? (
         <ConnectSheet
+          key={open.id === "github" ? slot : open.id}
           account={current(open)!}
+          signIn={open.id === "github" ? slot : undefined}
+          another={open.id === "github" && gh.some((x) => x.id !== slot)}
           onClose={() => setOpen(null)}
           onDisconnect={() => {
             setDrop(open);
@@ -153,19 +204,67 @@ export function AccountsPanel({ onError, compact }: { onError: (m: string) => vo
       {startOn ? <NewSessionSheet initialRepo={startOn} onClose={() => setStartOn(null)} onError={onError} /> : null}
       {drop ? (
         <ConfirmSheet
-          title={`Disconnect ${drop.name}?`}
+          title={`Disconnect ${dropped?.login ? githubLabel(dropped) : drop.name}?`}
           body={
-            drop.id === "github"
-              ? "Brine forgets the GitHub sign-in. You can sign in again any time."
-              : "Brine deletes the saved sign-in. Running sessions keep working until they restart; new ones will ask you to sign in inside the CLI."
+            orphans > 0
+              ? `Brine forgets this GitHub sign-in. Projects that use it (${orphans}) cannot push until you choose another account in their settings.`
+              : drop.id === "github"
+                ? "Brine forgets the GitHub sign-in. You can sign in again any time."
+                : "Brine deletes the saved sign-in. Running sessions keep working until they restart; new ones will ask you to sign in inside the CLI."
           }
           action="Disconnect"
           danger
-          onConfirm={() => void api.disconnectAccount(drop.id).catch((e: Error) => onError(e.message))}
+          onConfirm={() => void api.disconnectAccount(dropped?.id ?? drop.id).catch((e: Error) => onError(e.message))}
           onClose={() => setDrop(null)}
         />
       ) : null}
     </>
+  );
+}
+
+/** The GitHub accounts connected, under the GitHub card. */
+export function GitHubAccounts({
+  accounts,
+  onDefault,
+  onSignIn,
+  onDrop,
+}: {
+  accounts: GitHubAccount[];
+  onDefault: (id: string) => void;
+  onSignIn: (id: string) => void;
+  onDrop: (id: string) => void;
+}) {
+  return (
+    <ul className="space-y-1.5 px-4 pb-3.5" aria-label="GitHub accounts">
+      {accounts.map((a) => (
+        <li
+          key={a.id}
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[var(--r-md)] bg-[rgb(var(--ink)/0.04)] py-1.5 pr-1.5 pl-3"
+        >
+          <span className="mono trunc text-[12.5px] text-[var(--t1)]">{githubLabel(a)}</span>
+          {a.default && accounts.length > 1 ? <span className="chip sm">Default</span> : null}
+          {githubTwice(accounts, a) ? <span className="sub c-red text-[11.5px]">Same user as above</span> : null}
+          <span className="sub hidden text-[11.5px] sm:inline">since {since(a.connected_at)}</span>
+          <span className="flex-1" />
+          {!a.default ? (
+            <button type="button" className="btn sm" onClick={() => onDefault(a.id)}>
+              Make default
+            </button>
+          ) : null}
+          <button type="button" className="btn sm" onClick={() => onSignIn(a.id)}>
+            Change
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={`Disconnect ${githubLabel(a)}`}
+            onClick={() => onDrop(a.id)}
+          >
+            <Icon name="x" size={15} />
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -184,10 +283,16 @@ function Steps({ children }: { children: ReactNode[] }) {
 /** Connect one account: run the official sign-in, paste a token, or paste an API key. */
 function ConnectSheet({
   account,
+  signIn,
+  another,
   onClose,
   onDisconnect,
 }: {
   account: Account;
+  /** The GitHub sign-in to run, of the several there can be. */
+  signIn?: string;
+  /** Other GitHub accounts are connected already. */
+  another?: boolean;
   onClose: () => void;
   onDisconnect: () => void;
 }) {
@@ -205,7 +310,9 @@ function ConnectSheet({
 
   // A device sign-in finishes inside the terminal; the account event tells us.
   useEffect(() => {
-    if (method === "device" && account.connected && account.method === "device" && !wasConnected) setDone(true);
+    const again = !!signIn && `${account.fingerprint ?? ""}|${account.connected_at ?? ""}` !== before;
+    if (method === "device" && account.connected && account.method === "device" && (!wasConnected || again))
+      setDone(true);
     if (
       method === "token" &&
       account.connected &&
@@ -213,7 +320,7 @@ function ConnectSheet({
       `${account.fingerprint ?? ""}|${account.connected_at ?? ""}` !== before
     )
       setDone(true);
-  }, [account, method, wasConnected, before]);
+  }, [account, method, wasConnected, before, signIn]);
 
   const save = (e: FormEvent) => {
     e.preventDefault();
@@ -232,7 +339,7 @@ function ConnectSheet({
   const terminal = running ? (
     <Suspense fallback={<div className="h-[300px] rounded-[var(--r-md)] bg-[var(--term-bg)]" />}>
       <SignInTerminal
-        account={account.id}
+        account={signIn ?? account.id}
         onEnd={() => setRunning(false)}
         codeField={account.id === "claude" && method === "token" ? "Paste the code here" : undefined}
       />
@@ -373,6 +480,15 @@ function ConnectSheet({
                   <span>
                     Google&rsquo;s terms limit using a personal Google sign-in through other software. Brine only runs
                     the official CLI, where you sign in yourself, but an API key is the route Google documents.
+                  </span>
+                </div>
+              ) : null}
+              {another ? (
+                <div className="note">
+                  <Icon name="info" size={15} />
+                  <span>
+                    GitHub approves the account your browser has open. Switch to the one you want on github.com first,
+                    or open the link in a private window.
                   </span>
                 </div>
               ) : null}
