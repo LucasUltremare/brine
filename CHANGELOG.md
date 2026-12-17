@@ -3,6 +3,13 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- **French and Spanish.** Brine's screens come in French: choose **Français** in **Settings →
+  Theme and language**, or leave it on Automatic and any French browser gets it. A preview
+  opened in its own tab speaks French and Spanish too. Each device now downloads only the
+  texts of its own language, and a language whose texts cannot load falls back to English.
+
 ## 0.5.0 (2026-12-16)
 
 - **Connect a CLI on another computer without SSH.** Claude Code, Codex or Gemini CLI on
