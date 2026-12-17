@@ -23,8 +23,36 @@ function keepReadme(): Plugin {
   };
 }
 
+/**
+ * main.tsx loads the app only after this device's texts (see lib/i18n.ts). A
+ * modulepreload fetches the app meanwhile, without running it, so the texts
+ * cost no extra round trip.
+ */
+function preloadApp(): Plugin {
+  return {
+    name: "brine-preload-app",
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, { bundle }) {
+        const app = Object.values(bundle ?? {}).find(
+          (c) => c.type === "chunk" && c.facadeModuleId?.replaceAll("\\", "/").endsWith("/src/app.tsx"),
+        );
+        if (app?.type !== "chunk") return [];
+        const entry = Object.values(bundle ?? {}).find((c) => c.type === "chunk" && c.isEntry);
+        return [app.fileName, ...app.imports]
+          .filter((f) => f !== entry?.fileName)
+          .map((f) => ({
+            tag: "link",
+            attrs: { rel: "modulepreload", crossorigin: true, href: `/${f}` },
+            injectTo: "head",
+          }));
+      },
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [i18n(), react(), tailwindcss(), keepReadme()],
+  plugins: [i18n(), react(), tailwindcss(), keepReadme(), preloadApp()],
   build: { outDir, emptyOutDir: true, sourcemap: false, chunkSizeWarningLimit: 900 },
   server: {
     // Dev: proxy the API to a running `brine up`, presenting the daemon's own
