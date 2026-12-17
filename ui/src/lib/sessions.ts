@@ -170,6 +170,24 @@ export function applyEvent(sessions: SessionMap, e: FeedEvent): SessionMap {
   return sessions;
 }
 
+/**
+ * The sessions of a list. CPU and memory take the runtime seconds to measure,
+ * so the list comes without them and keeps the last known ones.
+ */
+export function fromList(list: readonly Session[], known: SessionMap): SessionMap {
+  return new Map(list.map((s) => [s.id, { ...s, stats: s.stats ?? known.get(s.id)?.stats ?? null }]));
+}
+
+/** Puts new measurements in the sessions; the list may have changed since they were asked for. */
+export function withStats(sessions: SessionMap, measured: readonly Session[]): SessionMap {
+  const next = new Map(sessions);
+  for (const s of measured) {
+    const prev = next.get(s.id);
+    if (prev) next.set(s.id, { ...prev, stats: s.stats ?? null, container_state: s.container_state });
+  }
+  return next;
+}
+
 /** Newest first. */
 export function sortSessions(sessions: SessionMap | readonly Session[]): Session[] {
   return [...sessions.values()].sort(

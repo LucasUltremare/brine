@@ -4,7 +4,15 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api, wsURL } from "./api";
 import { backoff } from "./backoff";
-import { applyEvent, type FeedEvent, type Folder, type Project, type SessionMap } from "./sessions";
+import {
+  applyEvent,
+  fromList,
+  withStats,
+  type FeedEvent,
+  type Folder,
+  type Project,
+  type SessionMap,
+} from "./sessions";
 
 export interface FeedState {
   sessions: SessionMap;
@@ -125,9 +133,9 @@ class Feed {
   private async snapshot(): Promise<void> {
     this.buffer = [];
     try {
-      const [sessions, projects, folders] = await Promise.all([api.sessions(true), api.projects(), api.folders()]);
+      const [sessions, projects, folders] = await Promise.all([api.sessions(), api.projects(), api.folders()]);
       this.set({
-        sessions: new Map(sessions.map((s) => [s.id, s])),
+        sessions: fromList(sessions, this.state.sessions),
         projects: projects.sort(byName),
         folders,
         loaded: true,
@@ -139,17 +147,13 @@ class Feed {
       this.buffer = null;
       for (const e of pending) this.apply(e);
     }
+    void this.refreshStats(); // slow: the list does not wait for it
   }
 
   async refreshStats(): Promise<void> {
     try {
-      const list = await api.sessions(true);
-      const next = new Map(this.state.sessions);
-      for (const s of list) {
-        const prev = next.get(s.id);
-        if (prev) next.set(s.id, { ...prev, stats: s.stats ?? null, container_state: s.container_state });
-      }
-      this.set({ sessions: next });
+      const measured = await api.sessions(true);
+      this.set({ sessions: withStats(this.state.sessions, measured) });
     } catch {
       /* ignore */
     }
