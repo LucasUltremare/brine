@@ -744,7 +744,11 @@ func (m *Manager) Do(ctx context.Context, idOrName string, a Action) (store.Sess
 		if n >= m.cfg.MaxActive {
 			return x, fmt.Errorf("%w: %d active sessions (max %d)", ErrLimit, n, m.cfg.MaxActive)
 		}
-		if err = m.startContainer(ctx, x); err == nil {
+		start := m.startContainer
+		if m.IsAgent(ctx, x) {
+			start = m.startAgent
+		}
+		if err = start(ctx, x); err == nil {
 			err = m.launch(ctx, x)
 		}
 		next = store.StatusRunning

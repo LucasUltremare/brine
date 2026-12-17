@@ -43,8 +43,21 @@ func (o *OCI) call(ctx context.Context, timeout time.Duration, args ...string) (
 	return o.run.Run(ctx, o.bin, args, execx.Opts{Timeout: timeout, Env: o.env})
 }
 
+// reason picks the line that says why the runtime failed. Docker writes it
+// first and ends with a line that does not help ("Run 'docker run --help' for
+// more information"); Podman's is the last one.
+func reason(stderr []byte) string {
+	for _, l := range strings.Split(string(stderr), "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(strings.TrimPrefix(l, "docker: "), "Error response from daemon: ") {
+			return execx.LastLine([]byte(l))
+		}
+	}
+	return execx.LastLine(stderr)
+}
+
 func failed(what string, r execx.Result) error {
-	msg := execx.LastLine(r.Stderr)
+	msg := reason(r.Stderr)
 	if msg == "" {
 		msg = execx.LastLine(r.Stdout)
 	}

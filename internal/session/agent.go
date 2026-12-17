@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/LucasUltremare/brine/internal/env"
+	"github.com/LucasUltremare/brine/internal/gitx"
+	"github.com/LucasUltremare/brine/internal/paths"
 	"github.com/LucasUltremare/brine/internal/store"
 )
 
@@ -132,6 +134,8 @@ func (m *Manager) AskBrine(ctx context.Context, cli string) (store.Session, erro
 	if !m.AgentEnabled() {
 		return store.Session{}, fmt.Errorf("%w: the MCP endpoint is off (brine up --mcp-listen)", ErrConflict)
 	}
+	ctx, cancel := finish(ctx)
+	defer cancel()
 	p, err := m.EnsureAgentProject(ctx)
 	if err != nil {
 		return store.Session{}, err
@@ -188,6 +192,50 @@ var chatCLIs = []string{"claude", "codex", "gemini"}
 // non-interactively.
 const MachineName = "brine"
 
+// finish gives the making of an agent session its own time: the person
+// leaving the page, or stopping the chat's turn, must not leave it half made.
+func finish(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+}
+
+// ensureFiles makes an agent session's home and workspace again when they are
+// missing: a creation that failed removes them, but the session stays. What is
+// there is never touched.
+func (m *Manager) ensureFiles(ctx context.Context, x store.Session) error {
+	home := filepath.Join(paths.SessionDir(m.cfg.DataDir, x.ID), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return err
+	}
+	if err := seedHome(home, x.CLI); err != nil {
+		return err
+	}
+	if _, err := os.Stat(x.ClonePath); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	p, err := m.st.Project(ctx, x.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := m.git.Clone(ctx, gitx.CloneOpts{Source: p.HostPath, Dest: x.ClonePath, Branch: x.Branch}); err != nil {
+		_ = removeTree(x.ClonePath) // half a clone, made just now
+		return fmt.Errorf("clone: %w", err)
+	}
+	return nil
+}
+
+// startAgent starts an agent session's container, or makes it again when it
+// is gone.
+func (m *Manager) startAgent(ctx context.Context, x store.Session) error {
+	if err := m.ensureFiles(ctx, x); err != nil {
+		return err
+	}
+	err := m.startContainer(ctx, x)
+	if err != nil && isGone(err) {
+		return m.createContainer(ctx, x)
+	}
+	return err
+}
+
 // BrineMachine returns Brine's machine, creating or starting it as needed.
 func (m *Manager) BrineMachine(ctx context.Context) (store.Session, error) {
 	if !m.AgentEnabled() {
@@ -195,6 +243,8 @@ func (m *Manager) BrineMachine(ctx context.Context) (store.Session, error) {
 	}
 	m.machineMu.Lock()
 	defer m.machineMu.Unlock()
+	ctx, cancel := finish(ctx)
+	defer cancel()
 	p, err := m.EnsureAgentProject(ctx)
 	if err != nil {
 		return store.Session{}, err
@@ -321,7 +371,11 @@ func (m *Manager) ForgetMachine(name string) { m.machineOK.Delete(name) }
 func (m *Manager) recreateMachine(ctx context.Context, x store.Session) (store.Session, error) {
 	_ = m.be.Remove(ctx, x.ContainerName)
 	m.machineOK.Delete(x.ContainerName)
-	if err := m.createContainer(ctx, x); err != nil {
+	err := m.ensureFiles(ctx, x)
+	if err == nil {
+		err = m.createContainer(ctx, x)
+	}
+	if err != nil {
 		_ = m.setStatus(ctx, &x, store.StatusError, "recreate: "+err.Error())
 		return x, err
 	}

@@ -306,3 +306,16 @@ func TestValidateSetupMounts(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedSaysWhy(t *testing.T) {
+	for stderr, want := range map[string]string{
+		"docker: Error response from daemon: bind source path does not exist: /x\n\nRun 'docker run --help' for more information\n": "docker: Error response from daemon: bind source path does not exist: /x",
+		"Error response from daemon: No such container: brine-s-1\nfailed to start containers: brine-s-1\n":                         "Error response from daemon: No such container: brine-s-1",
+		"Trying to pull x...\nError: no container with name \"brine-s-1\" found: no such container\n":                               "Error: no container with name \"brine-s-1\" found: no such container",
+		"": "exit code 125",
+	} {
+		if got := failed("create container", execx.Result{Code: 125, Stderr: []byte(stderr)}).Error(); got != "create container: "+want {
+			t.Errorf("%q: got %q", stderr, got)
+		}
+	}
+}

@@ -36,6 +36,7 @@ type fakeBackend struct {
 	oldLauncher bool
 	oldIn       map[string]bool
 	creates     int
+	onCreate    func() // called as a container is being made
 }
 
 func newFake() *fakeBackend {
@@ -47,7 +48,18 @@ func (f *fakeBackend) Detect(context.Context) (env.Info, error) {
 	return env.Info{Backend: "fake"}, nil
 }
 func (f *fakeBackend) ImagePresent(context.Context, string) (bool, error) { return true, nil }
-func (f *fakeBackend) Create(_ context.Context, s env.Spec) error {
+func (f *fakeBackend) Create(ctx context.Context, s env.Spec) error {
+	if f.onCreate != nil {
+		f.onCreate()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, mt := range s.Mounts { // as the real ones do
+		if _, err := os.Stat(mt.Source); err != nil && (mt.Target == env.Workdir || mt.Target == env.HomeDir) {
+			return fmt.Errorf("bind source path does not exist: %s", mt.Source)
+		}
+	}
 	if _, err := env.CreateArgs(s, false, false); err != nil {
 		return err
 	}

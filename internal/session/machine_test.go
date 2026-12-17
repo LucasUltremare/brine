@@ -3,10 +3,14 @@ package session
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/LucasUltremare/brine/internal/gitx"
+	"github.com/LucasUltremare/brine/internal/paths"
+	"github.com/LucasUltremare/brine/internal/store"
 )
 
 func TestBrineMachineFollowsAgentSettings(t *testing.T) {
@@ -125,5 +129,69 @@ func TestBrineMachineReplacesAnOldLauncher(t *testing.T) {
 	}
 	if !asked {
 		t.Fatal("the launcher was not checked again")
+	}
+}
+
+// Leaving the page while the machine is being made does not stop it halfway.
+func TestBrineMachineOutlivesTheRequest(t *testing.T) {
+	m, fb, _ := setup(t, 8)
+	m.SetAgent(AgentConfig{MCPURL: "http://10.0.2.2:7434/mcp", Token: func(string) string { return "t" }})
+	ctx, cancel := context.WithCancel(context.Background())
+	fb.onCreate = cancel
+	x, err := m.BrineMachine(ctx)
+	if err != nil || x.Status != store.StatusRunning {
+		t.Fatalf("%+v %v", x, err)
+	}
+	if _, err := os.Stat(x.ClonePath); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A machine whose creation failed has no files and no container: opening it
+// again, or Start, makes them. Files that are there stay.
+func TestBrineMachineHeals(t *testing.T) {
+	ctx := context.Background()
+	m, fb, data := setup(t, 8)
+	m.SetAgent(AgentConfig{MCPURL: "http://10.0.2.2:7434/mcp", Token: func(string) string { return "t" }})
+	x, err := m.BrineMachine(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lose := func(files bool) {
+		t.Helper()
+		if err := fb.Remove(ctx, x.ContainerName); err != nil {
+			t.Fatal(err)
+		}
+		if files {
+			if err := os.RemoveAll(paths.SessionDir(data, x.ID)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := m.setStatus(ctx, &x, store.StatusError, "container: context canceled"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() (store.Session, error) { return m.BrineMachine(ctx) }
+	start := func() (store.Session, error) { return m.Do(ctx, x.ID, Start) }
+	for name, again := range map[string]func() (store.Session, error){"open": open, "start": start} {
+		lose(true)
+		y, err := again()
+		if err != nil || y.ID != x.ID || y.Status != store.StatusRunning || y.Error != "" {
+			t.Fatalf("%s: %+v %v", name, y, err)
+		}
+		if _, err := os.Stat(filepath.Join(y.ClonePath, "AGENTS.md")); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		mine := filepath.Join(y.ClonePath, "mine.txt")
+		if err := os.WriteFile(mine, []byte("work"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		lose(false)
+		if _, err := again(); err != nil {
+			t.Fatalf("%s, files there: %v", name, err)
+		}
+		if b, _ := os.ReadFile(mine); string(b) != "work" {
+			t.Fatalf("%s: the work is gone", name)
+		}
 	}
 }

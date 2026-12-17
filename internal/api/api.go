@@ -351,7 +351,10 @@ func (s *Server) sessionAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) action(w http.ResponseWriter, r *http.Request) {
-	x, err := s.M.Do(r.Context(), r.PathValue("id"), session.Action(r.PathValue("action")))
+	// Leaving the page must not stop it halfway.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Minute)
+	defer cancel()
+	x, err := s.M.Do(ctx, r.PathValue("id"), session.Action(r.PathValue("action")))
 	if err != nil {
 		writeErr(w, err)
 		return
