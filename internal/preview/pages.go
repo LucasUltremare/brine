@@ -7,11 +7,17 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
-// Messages of every state, in the languages the UI has. The UI shows its
-// own texts over the frame; these are for a preview opened in its own tab.
+// openLabel is the link of the page that cannot be shown in a frame.
+const openLabel = "open"
+
+// Messages of every state, in the languages the UI has (keyed by the primary
+// tag: "pt" for pt-BR). The UI shows its own texts over the frame; these are for
+// a preview opened in its own tab. A language here that the UI does not have
+// yet is harmless: it answers only browsers that ask for it.
 var messages = map[string]map[string]string{
 	"en": {
 		StateNoServer:    "No web server is running in this session yet. Start one in the terminal (for example npm run dev); the preview opens by itself when it is up.",
@@ -28,6 +34,7 @@ var messages = map[string]map[string]string{
 		StateNoPort:      "All %d preview ports are in use by other sessions. Close a preview or stop a session, then try again.",
 		StateViewOnly:    "This device can only watch, and previews are off for watching devices: clicking in a site can change its data.",
 		StateUnavailable: "The preview is not available at this address. Open Brine on this computer, on your local network or over Tailscale.",
+		openLabel:        "Open in a new tab",
 	},
 	"pt": {
 		StateNoServer:    "Nenhum servidor web está rodando nesta sessão. Inicie um no terminal (por exemplo npm run dev); o preview abre sozinho quando ele subir.",
@@ -44,6 +51,41 @@ var messages = map[string]map[string]string{
 		StateNoPort:      "Todas as %d portas de preview estão em uso por outras sessões. Feche um preview ou pare uma sessão e tente de novo.",
 		StateViewOnly:    "Este aparelho só pode assistir, e o preview está desligado para esses aparelhos: clicar num site pode mudar seus dados.",
 		StateUnavailable: "O preview não está disponível neste endereço. Abra o Brine neste computador, na rede local ou pelo Tailscale.",
+		openLabel:        "Abrir em outra aba",
+	},
+	"fr": {
+		StateNoServer:    "Aucun serveur web ne tourne encore dans cette session. Lancez-en un dans le terminal (par exemple npm run dev) ; l’aperçu s’ouvre tout seul dès qu’il est prêt.",
+		StatePortClosed:  "Plus rien n’écoute sur le port %d. Choisissez un autre port dans Brine ou relancez le serveur.",
+		StateStarting:    "Le serveur du port %d démarre. L’aperçu s’ouvre tout seul dès qu’il répond.",
+		StateSessionOff:  "Cette session est en pause ou arrêtée. Reprenez-la dans Brine pour voir l’aperçu.",
+		StateCreating:    "Cette session démarre. L’aperçu s’ouvre tout seul dès qu’elle est prête.",
+		StateRestarting:  "Le conteneur de la session ne tourne pas en ce moment. Nouvel essai…",
+		StateLost:        "Brine a perdu la connexion à la session. Nouvel essai…",
+		StateOldImage:    "Cette session a été créée avec une image plus ancienne, sans l’aperçu. Créez une nouvelle session pour l’utiliser.",
+		StateBusy:        "Trop de connexions à cette session en même temps. Nouvel essai…",
+		StateExpired:     "Ce lien d’aperçu a expiré. Rouvrez l’aperçu depuis Brine.",
+		StateFrameDenied: "Ce site ne peut pas être affiché dans une autre page. Ouvrez-le dans un nouvel onglet.",
+		StateNoPort:      "Les %d ports d’aperçu sont tous utilisés par d’autres sessions. Fermez un aperçu ou arrêtez une session, puis réessayez.",
+		StateViewOnly:    "Cet appareil peut seulement regarder, et l’aperçu est désactivé pour ces appareils : cliquer dans un site peut modifier ses données.",
+		StateUnavailable: "L’aperçu n’est pas disponible à cette adresse. Ouvrez Brine sur cet ordinateur, sur votre réseau local ou via Tailscale.",
+		openLabel:        "Ouvrir dans un nouvel onglet",
+	},
+	"es": {
+		StateNoServer:    "Todavía no hay ningún servidor web en ejecución en esta sesión. Inicia uno en la terminal (por ejemplo npm run dev); la vista previa se abre sola cuando esté listo.",
+		StatePortClosed:  "Ya no hay nada escuchando en el puerto %d. Elige otro puerto en Brine o vuelve a iniciar el servidor.",
+		StateStarting:    "El servidor del puerto %d se está iniciando. La vista previa se abre sola cuando responda.",
+		StateSessionOff:  "Esta sesión está en pausa o detenida. Reanúdala en Brine para ver la vista previa.",
+		StateCreating:    "Esta sesión se está iniciando. La vista previa se abre sola cuando esté lista.",
+		StateRestarting:  "El contenedor de la sesión no está en ejecución ahora. Reintentando…",
+		StateLost:        "Brine perdió la conexión con la sesión. Reintentando…",
+		StateOldImage:    "Esta sesión se creó con una imagen anterior, sin vista previa. Crea una sesión nueva para usarla.",
+		StateBusy:        "Demasiadas conexiones a esta sesión al mismo tiempo. Reintentando…",
+		StateExpired:     "Este enlace de vista previa expiró. Vuelve a abrir la vista previa desde Brine.",
+		StateFrameDenied: "Este sitio no permite mostrarse dentro de otra página. Ábrelo en una pestaña nueva.",
+		StateNoPort:      "Los %d puertos de vista previa están en uso por otras sesiones. Cierra una vista previa o detén una sesión y vuelve a intentarlo.",
+		StateViewOnly:    "Este dispositivo solo puede mirar, y la vista previa está desactivada para esos dispositivos: hacer clic en un sitio puede cambiar sus datos.",
+		StateUnavailable: "La vista previa no está disponible en esta dirección. Abre Brine en este equipo, en tu red local o mediante Tailscale.",
+		openLabel:        "Abrir en una pestaña nueva",
 	},
 }
 
@@ -62,11 +104,29 @@ func message(state string, n int, lang string) string {
 	return t
 }
 
+// lang is the language of messages that the browser likes best
+// (Accept-Language: "fr-CA,fr;q=0.9,en;q=0.8"), or English.
 func lang(r *http.Request) string {
-	if strings.HasPrefix(strings.ToLower(r.Header.Get("Accept-Language")), "pt") {
-		return "pt"
+	best, bestQ := "en", 0.0
+	for _, part := range strings.Split(r.Header.Get("Accept-Language"), ",") {
+		tag, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		tag = strings.ToLower(strings.TrimSpace(tag))
+		if i := strings.IndexAny(tag, "-_"); i >= 0 {
+			tag = tag[:i]
+		}
+		q := 1.0
+		if v, ok := strings.CutPrefix(strings.TrimSpace(params), "q="); ok {
+			f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if err != nil {
+				continue
+			}
+			q = f
+		}
+		if messages[tag] != nil && q > bestQ {
+			best, bestQ = tag, q
+		}
 	}
-	return "en"
+	return best
 }
 
 // retries: states that can clear up by themselves.
@@ -163,11 +223,8 @@ func (s *Service) page(r *http.Request, g *grant, e *Error) (string, string) {
 	})
 	open := ""
 	if e.State == StateFrameDenied {
-		label := "Open in a new tab"
-		if l == "pt" {
-			label = "Abrir em outra aba"
-		}
-		open = `<p><a href="` + html.EscapeString(r.URL.RequestURI()) + `" target="_blank" rel="noopener">` + label + `</a></p>`
+		open = `<p><a href="` + html.EscapeString(r.URL.RequestURI()) + `" target="_blank" rel="noopener">` +
+			html.EscapeString(messages[l][openLabel]) + `</a></p>`
 	}
 	csp := "default-src 'none'; script-src 'nonce-" + n + "'; style-src 'nonce-" + n + "'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors " + ancestors
 	return `<!doctype html><html lang="` + l + `"><head><meta charset="utf-8">
