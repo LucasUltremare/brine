@@ -8,8 +8,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/LucasUltremare/brine/internal/preview"
+	"github.com/LucasUltremare/brine/internal/store"
 )
 
 // apiRoutes lists every route registered in api.go, with {params} filled in.
@@ -235,6 +241,60 @@ func TestViewerMayAskForPreview(t *testing.T) {
 	} {
 		if viewerMayCall(httptest.NewRequest(c.method, "http://127.0.0.1:7433"+c.path, nil)) {
 			t.Errorf("view-only device may %s %s", c.method, c.path)
+		}
+	}
+}
+
+// Over Tailscale's HTTPS the UI is on the default port, so the browser sends
+// a Host with no port: the preview must still see the host name.
+func TestPreviewHostWithoutPort(t *testing.T) {
+	e, p := rulesEnv(t)
+	now := time.Now()
+	if err := e.auth.Store.AddSession(context.Background(), store.Session{ID: "s1", ProjectID: p.ID, Name: "web",
+		CLI: "claude", Status: store.StatusRunning, ContainerName: "brine-s1", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var seen []string
+	e.srv.Preview = preview.New(preview.Config{Ports: []int{7440}, HostOK: func(h string) bool {
+		mu.Lock()
+		seen = append(seen, h)
+		mu.Unlock()
+		return false
+	}})
+	defer e.srv.Preview.Close()
+	for host, want := range map[string]string{
+		"brine-x7k2.tail1234.ts.net": "brine-x7k2.tail1234.ts.net",
+		"192.168.1.20:7433":          "192.168.1.20",
+	} {
+		mu.Lock()
+		seen = nil
+		mu.Unlock()
+		w := e.do("GET", host, "/api/v1/sessions/s1/preview", e.pairAs("full", "Phone "+host), "")
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", host, w.Code, w.Body)
+		}
+		mu.Lock()
+		got := slices.Clone(seen)
+		mu.Unlock()
+		if len(got) == 0 || got[len(got)-1] != want {
+			t.Errorf("%s: preview asked about host %q, want %q", host, got, want)
+		}
+	}
+}
+
+func TestHostname(t *testing.T) {
+	for host, want := range map[string]string{
+		"brine-x7k2.tail1234.ts.net":     "brine-x7k2.tail1234.ts.net",
+		"brine-x7k2.tail1234.ts.net:443": "brine-x7k2.tail1234.ts.net",
+		"192.168.1.20:7433":              "192.168.1.20",
+		"[fd7a:115c:a1e0::1]":            "fd7a:115c:a1e0::1",
+		"[fd7a:115c:a1e0::1]:7433":       "fd7a:115c:a1e0::1",
+	} {
+		r := httptest.NewRequest("GET", "http://x/", nil)
+		r.Host = host
+		if got := hostname(r); got != want {
+			t.Errorf("hostname(%q) = %q, want %q", host, got, want)
 		}
 	}
 }

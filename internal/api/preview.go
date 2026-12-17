@@ -67,6 +67,15 @@ func clearAuthCookies(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// hostname is the host name r was sent to, without the port. Over HTTPS on
+// the default port (Tailscale) the browser sends no port at all.
+func hostname(r *http.Request) string {
+	if h, _, err := net.SplitHostPort(r.Host); err == nil {
+		return h
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(r.Host, "["), "]")
+}
+
 // uiOrigin is where this UI runs, as the preview's frame ancestor.
 func uiOrigin(r *http.Request) string {
 	if r.TLS != nil {
@@ -85,10 +94,7 @@ func (s *Server) previewBlocked(r *http.Request) *preview.Info {
 	if s.Preview == nil || fromSocket(r.Context()) {
 		return &preview.Info{State: preview.StateUnavailable, Ports: []preview.Listener{}, Message: "The preview is off in this Brine."}
 	}
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		host = r.Host
-	}
+	host := hostname(r)
 	if s.Net != nil && strings.EqualFold(s.Net.Status().Cloudflare.Hostname, host) {
 		return &preview.Info{State: stateCloudflare, Ports: []preview.Listener{}, Message: cloudflareReason}
 	}
@@ -106,8 +112,7 @@ func (s *Server) getPreview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	host, _, _ := net.SplitHostPort(r.Host)
-	in, err := s.Preview.Info(r.Context(), x.ID, s.previewViewer(r), host)
+	in, err := s.Preview.Info(r.Context(), x.ID, s.previewViewer(r), hostname(r))
 	if err != nil {
 		writeErr(w, err)
 		return

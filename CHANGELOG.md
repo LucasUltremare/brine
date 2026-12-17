@@ -3,6 +3,12 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- The preview works when Brine is opened over Tailscale with HTTPS. It said "The preview is not
+  available at this address", because the address there has no port number and Brine read it
+  as empty.
+
 ## 0.5.1 (2026-12-16)
 
 - **French and Spanish.** Brine's screens come in French and Spanish too: choose **Français**
