@@ -1,5 +1,5 @@
 // Session state as the UI sees it, and how events change it.
-import { t } from "./i18n";
+import { singular, t } from "./i18n";
 
 export type SessionStatus = "creating" | "running" | "paused" | "stopped" | "error" | "deleted" | "trashed";
 /** "local" is Claude Code with a local model (local AI, beta). */
@@ -239,7 +239,7 @@ export function ago(iso: string, now = Date.now()): string {
 }
 
 export function plural(n: number, word: string): string {
-  return t(`{0} ${word}${n === 1 ? "" : "s"}`, n);
+  return t(`{0} ${word}${singular(n) ? "" : "s"}`, n);
 }
 
 /** When the trash deletes a session for good: "deletes in 3 days". */

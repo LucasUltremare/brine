@@ -1,12 +1,15 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import ptBR from "../src/i18n/pt-BR.json";
 import { pickLanguage } from "../src/lib/i18n";
+import { LANGUAGES } from "../src/lib/languages";
+import { UNTRANSLATED } from "./plugin";
 import { transform } from "./transform";
 
 const src = resolve(import.meta.dirname, "../src");
-const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /(?<!\.test)\.tsx?$/.test(f));
+const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter(
+  (f) => /(?<!\.test)\.tsx?$/.test(f) && !UNTRANSLATED.includes(f.replaceAll("\\", "/")),
+);
 const used = new Map<string, string>();
 for (const f of files)
   for (const m of transform(f, readFileSync(resolve(src, f), "utf8"), () => false).messages)
@@ -15,8 +18,17 @@ for (const f of files)
 const run = (code: string, ...known: string[]) => transform("x.tsx", code, (k) => known.includes(k));
 const keys = (code: string) => run(code).messages.map((m) => m.key);
 
-describe("src/i18n/pt-BR.json", () => {
-  const dict: Record<string, string> = ptBR;
+const dir = resolve(src, "i18n");
+const translated = LANGUAGES.map((l) => l.id).filter((id) => id !== "en");
+
+it("has a file for each language, and each file is a language", () => {
+  const json = readdirSync(dir).filter((f) => f.endsWith(".json"));
+  expect(json.sort()).toEqual(translated.map((id) => `${id}.json`).sort());
+});
+
+describe.each(translated)("src/i18n/%s.json", (id) => {
+  const file = resolve(dir, `${id}.json`);
+  const dict = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>) : {};
   it("has every text (one that stays as it is has itself as the translation)", () => {
     expect([...used].filter(([k]) => !(k in dict)).map(([k, at]) => `${at}  ${k}`)).toEqual([]);
   });
@@ -68,5 +80,9 @@ describe("pickLanguage", () => {
     expect(pickLanguage("auto", "ptx")).toBe("en");
     expect(pickLanguage("en", "pt-BR")).toBe("en");
     expect(pickLanguage("pt-BR", "en-US")).toBe("pt-BR");
+    expect(pickLanguage("auto", "fr-CA")).toBe("fr");
+    expect(pickLanguage("auto", "FR")).toBe("fr");
+    expect(pickLanguage("auto", "fry")).toBe("en");
+    expect(pickLanguage("fr", "pt-BR")).toBe("fr");
   });
 });

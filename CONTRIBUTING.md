@@ -27,8 +27,27 @@ that changes state is audited, and view-only devices cannot change anything.
 
 Write the UI's texts in English, where they are used: the build finds them and puts the
 translation lookup around them (`ui/i18n/transform.ts` explains the rules). Then add the
-Brazilian Portuguese text to `ui/src/i18n/pt-BR.json`; `pnpm test` lists what is missing. If
-you do not speak Portuguese, put the English text there and say so in the pull request.
+text in every language to its file in `ui/src/i18n/` (`pt-BR.json`, `fr.json`…); `pnpm test`
+lists what is missing in each. If you do not speak a language, put the English text in its file
+and say so in the pull request.
+
+### Adding a language
+
+1. Copy `ui/src/i18n/pt-BR.json` to `ui/src/i18n/<id>.json` (a BCP 47 tag such as `es` or
+   `pt-BR`) and translate the values. The keys stay English and in the same order;
+   keep `{0}`, `{1}`…, commands, file names and product names as they are.
+2. Add one line to `LANGUAGES` in `ui/src/lib/languages.ts`, with the language's name in that
+   language. That is all the code needs: the setting, the automatic choice (by the first part of
+   the browser's language, so `es-MX` picks `es`), the build and the tests read that list.
+3. Messages of a preview opened in its own tab are in `internal/preview/pages.go`, keyed by
+   the first part of the tag (`es`, `pt`); add them there if they are missing.
+4. Run `pnpm test` (it checks every registered language for missing, leftover and broken
+   texts), then look at the screens at phone width: buttons and tabs should stay about as
+   short as in English or Portuguese.
+
+The build makes each language a file of its own, and a device downloads only the one it shows.
+`ui/i18n/plugin.ts` decides what is a text from the keys of `pt-BR.json`, so a new text goes
+there too.
 
 ## Contributor License Agreement
 

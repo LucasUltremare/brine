@@ -459,6 +459,11 @@ body {
   .seg.wide {
     display: flex;
   }
+  /* Choices that may outgrow a phone's width (the languages): they wrap. */
+  .seg.wrap {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
   .seg.wide > * {
     flex: 1;
     height: 36px;

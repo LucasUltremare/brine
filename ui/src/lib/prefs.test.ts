@@ -15,6 +15,12 @@ describe("prefs", () => {
     expect(parsePrefs(JSON.stringify({ taskCli: "shell" })).taskCli).toBe("claude");
   });
 
+  it("keeps a saved language it knows, and forgets one it does not", () => {
+    for (const l of ["auto", "en", "pt-BR", "fr"]) expect(parsePrefs(JSON.stringify({ language: l })).language).toBe(l);
+    expect(parsePrefs(JSON.stringify({ language: "xx" })).language).toBe("auto");
+    expect(parsePrefs(null).language).toBe("auto");
+  });
+
   it("has a browser colour for every theme", () => {
     for (const t of THEME_IDS) expect(themeColor(t)).toMatch(/^#[0-9a-f]{6}$/);
   });

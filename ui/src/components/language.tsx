@@ -1,12 +1,14 @@
-import { LANGUAGES } from "../lib/i18n";
+import { LANGUAGES, type Language } from "../lib/languages";
 import { setLanguage, usePrefs } from "../lib/prefs";
+
+const CHOICES: readonly { id: Language; name: string }[] = [{ id: "auto", name: "Automatic" }, ...LANGUAGES];
 
 /** Picks the language of this device's screen. */
 export function LanguagePicker() {
   const { language } = usePrefs();
   return (
-    <div className="seg" role="group" aria-label="Language">
-      {LANGUAGES.map((l) => (
+    <div className="seg wrap" role="group" aria-label="Language">
+      {CHOICES.map((l) => (
         <button
           key={l.id}
           type="button"

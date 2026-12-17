@@ -1,11 +1,11 @@
 // Per-device preferences (Settings → Theme). Other paired devices keep their own.
 import { useSyncExternalStore } from "react";
+import { isLanguage, type Language } from "./languages";
 import type { CLI } from "./sessions";
 
 export type Theme = "graphite" | "navy" | "light" | "oled";
 
-/** auto: what the browser or the system prefers. */
-export type Language = "auto" | "en" | "pt-BR";
+export type { Language };
 
 export interface Prefs {
   theme: Theme;
@@ -53,7 +53,7 @@ export function parsePrefs(raw: string | null): Prefs {
   if (!raw) return DEFAULTS;
   const p = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Prefs>) };
   if (!THEME_IDS.includes(p.theme)) p.theme = DEFAULTS.theme;
-  if (!["auto", "en", "pt-BR"].includes(p.language)) p.language = DEFAULTS.language;
+  if (!isLanguage(p.language)) p.language = DEFAULTS.language;
   if (!TASK_CLIS.includes(p.taskCli)) p.taskCli = DEFAULTS.taskCli;
   return p;
 }

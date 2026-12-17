@@ -532,6 +532,15 @@ func TestPagesAndRecovery(t *testing.T) {
 	if !strings.Contains(body, "Nenhum servidor") {
 		t.Errorf("pt page: %s", body)
 	}
+	// French and Spanish too.
+	_, body = get(t, c, origin+"/", "Sec-Fetch-Dest", "document", "Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
+	if !strings.Contains(body, "Aucun serveur web") || !strings.Contains(body, `lang="fr"`) {
+		t.Errorf("fr page: %s", body)
+	}
+	_, body = get(t, c, origin+"/", "Sec-Fetch-Dest", "document", "Accept-Language", "es-419,es;q=0.9")
+	if !strings.Contains(body, "no hay ningún servidor web") || !strings.Contains(body, `lang="es"`) {
+		t.Errorf("es page: %s", body)
+	}
 
 	// Port closed while another listens.
 	h.rt.set("brine-s1", "fixed")
