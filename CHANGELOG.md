@@ -5,10 +5,12 @@ version is listed as unreleased.
 
 ## Unreleased
 
-- **French and Spanish.** Brine's screens come in French: choose **Français** in **Settings →
-  Theme and language**, or leave it on Automatic and any French browser gets it. A preview
-  opened in its own tab speaks French and Spanish too. Each device now downloads only the
-  texts of its own language, and a language whose texts cannot load falls back to English.
+- **French and Spanish.** Brine's screens come in French and Spanish too: choose **Français**
+  or **Español** in **Settings → Theme and language**, or leave it on Automatic and Brine
+  follows the browser. A preview opened in its own tab speaks them as well. Each device
+  downloads only the texts of its own language, and shows English if they cannot load.
+- On a phone, the settings with a list (days in the trash, how often to look for commits) keep
+  their text readable: the list goes below it.
 
 ## 0.5.0 (2026-12-16)
 

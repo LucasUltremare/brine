@@ -16,7 +16,8 @@ describe("prefs", () => {
   });
 
   it("keeps a saved language it knows, and forgets one it does not", () => {
-    for (const l of ["auto", "en", "pt-BR", "fr"]) expect(parsePrefs(JSON.stringify({ language: l })).language).toBe(l);
+    for (const l of ["auto", "en", "pt-BR", "fr", "es"])
+      expect(parsePrefs(JSON.stringify({ language: l })).language).toBe(l);
     expect(parsePrefs(JSON.stringify({ language: "xx" })).language).toBe("auto");
     expect(parsePrefs(null).language).toBe("auto");
   });

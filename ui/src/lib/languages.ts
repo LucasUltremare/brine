@@ -4,6 +4,7 @@ export const LANGUAGES = [
   { id: "en", name: "English" },
   { id: "pt-BR", name: "Português (Brasil)" },
   { id: "fr", name: "Français" },
+  { id: "es", name: "Español" },
 ] as const;
 
 export type LanguageId = (typeof LANGUAGES)[number]["id"];

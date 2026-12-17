@@ -84,5 +84,9 @@ describe("pickLanguage", () => {
     expect(pickLanguage("auto", "FR")).toBe("fr");
     expect(pickLanguage("auto", "fry")).toBe("en");
     expect(pickLanguage("fr", "pt-BR")).toBe("fr");
+    expect(pickLanguage("auto", "es-MX")).toBe("es");
+    expect(pickLanguage("auto", "es-419")).toBe("es");
+    expect(pickLanguage("auto", "est")).toBe("en");
+    expect(pickLanguage("es", "fr-FR")).toBe("es");
   });
 });

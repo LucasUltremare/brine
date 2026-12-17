@@ -9,5 +9,7 @@ describe("loadTexts", () => {
     expect(await loadTexts("fr")).toBe("fr");
     expect(t("Cancel")).toBe("Annuler");
     expect(t("{0} files", 3)).toBe("3 fichiers");
+    expect(await loadTexts("es")).toBe("es");
+    expect(t("Cancel")).toBe("Cancelar");
   });
 });
