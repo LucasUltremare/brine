@@ -3,6 +3,13 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- **Select in the preview.** Turn on **Select** in the preview, click an element of the page and say
+  what should change, or drag an element to another place (on a phone, hold it first): Brine
+  sends the session's agent a request that points at that element, its component and its
+  styles. Nothing is sent until you click **Send**, and a move can be undone first.
+
 ## 0.5.1 (2026-12-16)
 
 - **French and Spanish.** Brine's screens come in French and Spanish too: choose **Français**

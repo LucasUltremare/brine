@@ -492,6 +492,9 @@ export const api = {
   /** A one-minute link that opens port in the preview, for this device. */
   openPreview: (s: string, port: number, path = "/") =>
     call<{ url: string }>("POST", `/api/v1/sessions/${id(s)}/preview`, { port, path }),
+  /** Types text into the session's CLI (a paste); enter submits it. */
+  sendInput: (s: string, text: string, enter = true) =>
+    call<void>("POST", `/api/v1/sessions/${id(s)}/input`, { text, enter }, 45_000),
   shells: (s: string) => call<{ shells: string[]; max: number }>("GET", `/api/v1/sessions/${id(s)}/shells`),
   openShell: (s: string) => call<{ id: string }>("POST", `/api/v1/sessions/${id(s)}/shells`),
   closeShell: (s: string, shell: string) =>

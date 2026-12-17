@@ -77,6 +77,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.status(w, r, g)
 		return
 	}
+	if r.URL.Path == PickPath {
+		servePick(w, r)
+		return
+	}
 	x, err := s.running(r.Context(), g.session)
 	if err != nil {
 		s.fail(w, r, g, asErr(err), http.StatusServiceUnavailable)
@@ -261,6 +265,10 @@ func (s *Service) rewrite(pr *httputil.ProxyRequest) {
 		}
 	}
 	s.requestCookies(pr.Out, s.namespace(tg.pport, tg.g.gen))
+	if frameNavigation(pr.In) {
+		// A plain body, so the selector's tag can go in (injectPick).
+		pr.Out.Header.Del("Accept-Encoding")
+	}
 }
 
 // modify fixes the site's answer for its new address and strips what could
@@ -291,6 +299,7 @@ func (s *Service) modify(resp *http.Response, tg *target) error {
 		return nil
 	}
 	h.Add("Content-Security-Policy", "frame-ancestors "+tg.g.uiOrigin)
+	injectPick(resp)
 	return nil
 }
 

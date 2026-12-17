@@ -172,3 +172,221 @@ export function stateOf(body: unknown): PreviewState | undefined {
   const s = (body as { state?: unknown } | undefined)?.state;
   return typeof s === "string" ? (s as PreviewState) : undefined;
 }
+
+// --- Select mode: the selector the daemon puts in the site's pages
+// (internal/preview/pick.js) reports what the person points at.
+
+/** An element as the selector describes it. Untrusted: the site can forge it. */
+export interface PickedElement {
+  tag: string;
+  id?: string;
+  classes?: string[];
+  text?: string;
+  selector?: string;
+  html?: string;
+  attrs?: Record<string, string>;
+  box?: { x: number; y: number; w: number; h: number };
+  style?: Record<string, string>;
+  component?: { framework?: string; name?: string; file?: string };
+}
+
+export type PickWhere = "before" | "after" | "inside";
+
+export type PickMessage =
+  | { kind: "ready" }
+  | { kind: "cancel" }
+  | { kind: "select"; el: PickedElement; page: string }
+  | { kind: "move"; el: PickedElement; target: PickedElement; where: PickWhere; page: string };
+
+/** Commands to the selector. */
+export type PickCommand = "on" | "off" | "clear" | "undo";
+
+const PICK_ATTRS = ["href", "src", "alt", "aria-label", "role", "data-testid", "name", "type", "placeholder"];
+const PICK_STYLES = ["color", "background-color", "font-size", "font-weight", "padding", "margin", "border-radius", "display", "gap"]; // prettier-ignore
+
+/** A string from the frame: control characters out, at most max characters. */
+function str(v: unknown, max: number): string | undefined {
+  if (typeof v !== "string") return undefined;
+  // eslint-disable-next-line no-control-regex
+  const s = v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, " ").trim();
+  if (!s) return undefined;
+  return s.length > max ? s.slice(0, max - 1) + "…" : s;
+}
+
+function num(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? Math.max(-1e7, Math.min(1e7, Math.round(v))) : undefined;
+}
+
+function record(v: unknown): Record<string, unknown> | null {
+  return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function readElement(v: unknown): PickedElement | null {
+  const o = record(v);
+  if (!o || typeof o.tag !== "string" || !/^[a-z][a-z0-9-]{0,40}$/.test(o.tag)) return null;
+  const el: PickedElement = { tag: o.tag };
+  const id = str(o.id, 100);
+  if (id) el.id = id;
+  if (Array.isArray(o.classes)) {
+    const cl = o.classes
+      .slice(0, 6)
+      .map((c) => str(c, 60))
+      .filter((c): c is string => !!c);
+    if (cl.length) el.classes = cl;
+  }
+  for (const [k, max] of [
+    ["text", 80],
+    ["selector", 300],
+    ["html", 300],
+  ] as const) {
+    const s = str(o[k], max);
+    if (s) el[k] = s;
+  }
+  const attrs = record(o.attrs);
+  if (attrs) {
+    const a: Record<string, string> = {};
+    for (const k of PICK_ATTRS) {
+      const s = str(attrs[k], 200);
+      if (s) a[k] = s;
+    }
+    if (Object.keys(a).length) el.attrs = a;
+  }
+  const box = record(o.box);
+  if (box) {
+    const [x, y, w, h] = [num(box.x), num(box.y), num(box.w), num(box.h)];
+    if (x !== undefined && y !== undefined && w !== undefined && h !== undefined) el.box = { x, y, w, h };
+  }
+  const style = record(o.style);
+  if (style) {
+    const st: Record<string, string> = {};
+    for (const k of PICK_STYLES) {
+      const s = str(style[k], 80);
+      if (s) st[k] = s;
+    }
+    if (Object.keys(st).length) el.style = st;
+  }
+  const c = record(o.component);
+  if (c) {
+    const comp: NonNullable<PickedElement["component"]> = {};
+    const fw = str(c.framework, 20);
+    if (fw && /^(react|vue|svelte)$/.test(fw)) comp.framework = fw;
+    const name = str(c.name, 80);
+    if (name) comp.name = name;
+    const file = str(c.file, 200);
+    if (file) comp.file = file;
+    if (comp.name || comp.file) el.component = comp;
+  }
+  return el;
+}
+
+/** The page's path in the site: always starting with "/". */
+function readPage(v: unknown): string {
+  const s = str(v, 500);
+  return s && s.startsWith("/") && !s.startsWith("//") ? s : "/";
+}
+
+/**
+ * Reads a message of the selector. The site runs in the frame's origin and
+ * can post anything there, so it must come from the frame (origin, and
+ * window when given) and everything in it is checked and cut to size. It
+ * only ever fills the panel; nothing reaches the session before Send.
+ */
+export function readPickMessage(
+  e: { origin: string; data: unknown; source?: unknown },
+  frameURL: string | null,
+  frame?: unknown,
+): PickMessage | null {
+  if (!frameURL) return null;
+  let origin: string;
+  try {
+    origin = new URL(frameURL).origin;
+  } catch {
+    return null;
+  }
+  if (e.origin !== origin || (frame !== undefined && e.source !== frame)) return null;
+  const m = record(record(e.data)?.brinePick);
+  if (!m) return null;
+  switch (m.kind) {
+    case "ready":
+    case "cancel":
+      return { kind: m.kind };
+    case "select": {
+      const el = readElement(m.el);
+      return el ? { kind: "select", el, page: readPage(m.page) } : null;
+    }
+    case "move": {
+      const el = readElement(m.el);
+      const target = readElement(m.target);
+      const where = m.where;
+      if (!el || !target || (where !== "before" && where !== "after" && where !== "inside")) return null;
+      return { kind: "move", el, target, where, page: readPage(m.page) };
+    }
+  }
+  return null;
+}
+
+/** A command for the selector, posted to the frame's origin only. */
+export function pickCommand(cmd: PickCommand): { brinePick: { cmd: PickCommand } } {
+  return { brinePick: { cmd } };
+}
+
+/** "button.btn · Buy now": an element in a few words. */
+export function pickSummary(el: PickedElement): string {
+  let s = el.tag + (el.id ? `#${el.id}` : el.classes?.[0] ? `.${el.classes[0]}` : "");
+  const text = el.text ?? el.attrs?.["aria-label"] ?? el.attrs?.alt;
+  if (text) s += ` · ${text.length > 40 ? text.slice(0, 39) + "…" : text}`;
+  return s;
+}
+
+/**
+ * Text for the agent, in English whatever the UI's language: a tagged
+ * template is never taken for a UI text (ui/i18n/transform.ts).
+ */
+function en(parts: TemplateStringsArray, ...values: unknown[]): string {
+  return parts.reduce((out, p, i) => out + String(values[i - 1]) + p);
+}
+
+/** The lines describing an element for the agent. */
+function elementLines(el: PickedElement): string[] {
+  const out = [`  ${el.html ?? `<${el.tag}>`}`];
+  if (el.selector) out.push(en`  selector: ${el.selector}`);
+  const c = el.component;
+  if (c?.name && c.file) out.push(en`  component: ${c.name} (${c.file})`);
+  else if (c?.name || c?.file) out.push(en`  component: ${c.name ?? c.file}`);
+  const facts: string[] = [];
+  if (el.box) facts.push(`${el.box.w}×${el.box.h}` + en` at ` + `(${el.box.x}, ${el.box.y})`);
+  const st = el.style ?? {};
+  const bg = st["background-color"];
+  const shown = bg && !/^(transparent|rgba\(0, ?0, ?0, ?0\))$/.test(bg);
+  if (st.color) facts.push(en`color ${st.color}` + (shown ? en` on ${bg}` : ""));
+  if (st["font-size"]) facts.push(st["font-size"] + (st["font-weight"] ? `/${st["font-weight"]}` : ""));
+  if (facts.length) out.push(`  ${facts.join(" · ")}`);
+  return out;
+}
+
+/**
+ * The request for the session's agent, in English (the agent reads it, not
+ * the person). The page's address is the site's own: localhost and its port
+ * inside the session, not the preview's.
+ */
+export function buildPickPrompt(
+  pick: Extract<PickMessage, { kind: "select" | "move" }>,
+  note: string,
+  sitePort: number,
+): string {
+  const where = `http://localhost:${sitePort}${pick.page}`;
+  const text = note.trim();
+  const lines: string[] = [];
+  if (pick.kind === "select") {
+    lines.push(en`In the preview (${where}) I selected this element:`, ...elementLines(pick.el));
+    lines.push(en`Change: ${text}`);
+  } else {
+    lines.push(en`In the preview (${where}) I dragged an element to a new place. Move this element:`);
+    lines.push(...elementLines(pick.el));
+    lines.push(pick.where === "inside" ? en`to inside this one (as its last child):` : en`to ${pick.where} this one:`);
+    lines.push(...elementLines(pick.target));
+    lines.push(en`Change the source code so the page renders in this order.`);
+    if (text) lines.push(en`Notes: ${text}`);
+  }
+  return lines.join("\n");
+}

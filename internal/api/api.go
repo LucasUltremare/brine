@@ -181,6 +181,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/plan/steps/{n}", s.patchStep)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/takeover", s.takeOver)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/answer", s.answerSession)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/input", s.auditedFunc("send_input", s.sessionTarget, s.sendInput))
 	mux.HandleFunc("GET /api/v1/sessions/{id}/changes", s.sessionChanges)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/publish", s.publish)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/pr", s.sessionPR)
