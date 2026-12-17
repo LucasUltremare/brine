@@ -3,7 +3,7 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
-## Unreleased
+## 0.5.1 (2026-12-16)
 
 - **French and Spanish.** Brine's screens come in French and Spanish too: choose **Français**
   or **Español** in **Settings → Theme and language**, or leave it on Automatic and Brine
@@ -11,6 +11,13 @@ version is listed as unreleased.
   downloads only the texts of its own language, and shows English if they cannot load.
 - On a phone, the settings with a list (days in the trash, how often to look for commits) keep
   their text readable: the list goes below it.
+- The list of sessions shows at once, instead of waiting about two seconds for the CPU and
+  memory of each container; those fill in after it.
+- Brine's machine (the shell and chat of the Brine agent) no longer breaks for good when you
+  leave the page while it is first being made. One that is already broken repairs itself when
+  you open it or press Start.
+- When Docker refuses a container, the session shows Docker's reason, not "Run 'docker run
+  --help' for more information".
 
 ## 0.5.0 (2026-12-16)
 
