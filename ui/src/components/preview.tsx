@@ -1,17 +1,24 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../lib/api";
 import { backoff } from "../lib/backoff";
+import { useReadOnly } from "../lib/me";
 import {
+  buildPickPrompt,
   choosePort,
   FRAME_SANDBOX,
   PHONE_WIDTH,
+  pickCommand,
+  pickSummary,
   previewMessage,
   readFrameMessage,
+  readPickMessage,
   rememberedPort,
   rememberedWidth,
   rememberPort,
   rememberWidth,
   stateOf,
+  type PickCommand,
+  type PickMessage,
   type PreviewInfo,
   type PreviewState,
   type PreviewWidth,
@@ -23,6 +30,13 @@ import { Icon } from "./icons";
 const SLOW_MS = 20_000;
 /** How often the port list is refreshed while the site shows. */
 const REFRESH_MS = 10_000;
+/** How long the selector in the page may take to answer "on". */
+const PICK_READY_MS = 3_000;
+/** How long "Sent to the session" stays. */
+const SENT_MS = 3_000;
+
+/** What was picked in the page, waiting for Send. */
+type Pick = Extract<PickMessage, { kind: "select" | "move" }>;
 
 /** The session's web server in a sandboxed frame, with what to do when it is not there. */
 export function PreviewPane({ session, onError }: { session: Session; onError: (m: string) => void }) {
@@ -40,6 +54,21 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
   const [poke, setPoke] = useState(0);
   /** New links asked for after "expired" in the current minute (at most 5). */
   const expiredTries = useRef({ n: 0, since: 0 });
+  const readOnly = useReadOnly();
+  const frame = useRef<HTMLIFrameElement>(null);
+  /** Pages the frame has loaded: Select starts again in each. */
+  const [loads, setLoads] = useState(0);
+  /** Select mode, its selector's state in the page, and what was picked. */
+  const [picking, setPicking] = useState(false);
+  const [pickState, setPickState] = useState<"waiting" | "ready" | "failed">("waiting");
+  const [pick, setPick] = useState<Pick | null>(null);
+  /** Bumped for each pick, so the panel starts empty. */
+  const [pickN, setPickN] = useState(0);
+  const pickRef = useRef<Pick | null>(null);
+  useEffect(() => {
+    pickRef.current = pick;
+  }, [pick]);
+  const [sent, setSent] = useState(false);
 
   // The port list, polled: quickly (with backoff) while there is nothing to
   // show, slowly while the site shows.
@@ -133,6 +162,76 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
     return () => window.removeEventListener("message", on);
   }, [src]);
 
+  /** A command to the selector in the frame, for the frame's origin only. */
+  const tell = useCallback(
+    (cmd: PickCommand) => {
+      const w = frame.current?.contentWindow;
+      if (!w || !src) return;
+      try {
+        w.postMessage(pickCommand(cmd), new URL(src).origin);
+      } catch {
+        /* the frame is going away */
+      }
+    },
+    [src],
+  );
+
+  // Select mode: on in every page the frame loads (a link, a reload, the
+  // dev server's own full reload), and a word when the page never answers.
+  useEffect(() => {
+    if (!picking || !loaded) return;
+    setPickState("waiting");
+    tell("on");
+    const t = setTimeout(() => setPickState((s) => (s === "ready" ? s : "failed")), PICK_READY_MS);
+    return () => clearTimeout(t);
+  }, [picking, loaded, loads, tell]);
+
+  // What the selector reports. The site can post the same messages: they
+  // only fill the panel, and only Send (a click here) reaches the session.
+  useEffect(() => {
+    if (!picking) return;
+    const on = (e: MessageEvent) => {
+      const m = readPickMessage(e, src, frame.current?.contentWindow ?? null);
+      if (!m) return;
+      if (m.kind === "ready") setPickState("ready");
+      else if (m.kind === "cancel") {
+        if (pickRef.current?.kind === "move") tell("undo");
+        setPick(null);
+      } else {
+        setPick(m);
+        setPickN((n) => n + 1);
+      }
+    };
+    window.addEventListener("message", on);
+    return () => window.removeEventListener("message", on);
+  }, [picking, src, tell]);
+
+  useEffect(() => {
+    if (!sent) return;
+    const t = setTimeout(() => setSent(false), SENT_MS);
+    return () => clearTimeout(t);
+  }, [sent]);
+
+  const togglePick = () => {
+    if (picking) {
+      tell("off");
+      setPick(null);
+    }
+    setPicking(!picking);
+  };
+  const closePick = () => {
+    if (pick?.kind === "move") tell("undo");
+    else tell("clear");
+    setPick(null);
+  };
+  const sendPick = async (note: string) => {
+    if (!pick || port === undefined) return;
+    await api.sendInput(session.id, buildPickPrompt(pick, note, port), true);
+    setPick(null);
+    tell("clear");
+    setSent(true);
+  };
+
   const choose = (p: number) => {
     expiredTries.current = { n: 0, since: 0 };
     rememberPort(session.id, p);
@@ -220,6 +319,18 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
           </span>
         ) : null}
         <span className="flex-1" />
+        {readOnly ? null : (
+          <button
+            type="button"
+            className={"btn sm" + (picking ? " primary" : "")}
+            aria-pressed={picking}
+            title="Click an element to ask for a change, or drag one to move it"
+            disabled={!picking && (!loaded || !frameUp || !!shown)}
+            onClick={togglePick}
+          >
+            <Icon name="cursor" size={14} /> Select
+          </button>
+        )}
         <div className="seg" role="group" aria-label="Width">
           <button type="button" aria-pressed={width === "phone"} title="Phone width" onClick={() => setW("phone")}>
             <Icon name="phone" size={14} />
@@ -257,13 +368,17 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
       <div className="relative flex min-h-0 flex-1 justify-center overflow-auto">
         {src && frameUp ? (
           <iframe
+            ref={frame}
             key={src}
             src={src}
             title={`Preview of ${session.name}`}
             sandbox={FRAME_SANDBOX}
             referrerPolicy="no-referrer"
             allow="clipboard-write"
-            onLoad={() => setLoaded(true)}
+            onLoad={() => {
+              setLoaded(true);
+              setLoads((n) => n + 1);
+            }}
             className="h-full border-0 bg-white"
             style={width === "phone" ? { width: PHONE_WIDTH, maxWidth: "100%" } : { width: "100%" }}
           />
@@ -285,8 +400,95 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
             faint={!slow}
           />
         ) : null}
+        {picking && !shown && loaded ? (
+          pick ? (
+            <PickPanel key={pickN} pick={pick} onSend={sendPick} onClose={closePick} onError={onError} />
+          ) : sent ? (
+            <p role="status" className="pick-note">
+              <Icon name="check" size={14} /> Sent to the session
+            </p>
+          ) : pickState === "failed" ? (
+            <p role="status" className="pick-note">
+              The selector could not start on this page. Reload it, or the site's security settings may block it.
+            </p>
+          ) : null
+        ) : null}
       </div>
     </div>
+  );
+}
+
+/** What was picked, and what the person wants done with it. */
+function PickPanel({
+  pick,
+  onSend,
+  onClose,
+  onError,
+}: {
+  pick: Pick;
+  onSend: (note: string) => Promise<void>;
+  onClose: () => void;
+  onError: (m: string) => void;
+}) {
+  const [note, setNote] = useState("");
+  const [sending, setSending] = useState(false);
+  const move = pick.kind === "move";
+  const ready = !sending && (move || note.trim() !== "");
+  const send = () => {
+    if (!ready) return;
+    setSending(true);
+    onSend(note)
+      .catch((e: Error) => onError(e.message))
+      .finally(() => setSending(false));
+  };
+  const what = pickSummary(pick.el);
+  const to = move ? pickSummary(pick.target) : "";
+  return (
+    <form
+      className="pick-panel"
+      aria-label="Selected element"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <p className="truncate font-mono text-[12px] text-[var(--t2)]" title={move ? undefined : what}>
+        {!move
+          ? what
+          : pick.where === "before"
+            ? `Move ${what} before ${to}`
+            : pick.where === "after"
+              ? `Move ${what} after ${to}`
+              : `Move ${what} into ${to}`}
+      </p>
+      <textarea
+        className="field w-full"
+        rows={2}
+        maxLength={4000}
+        autoFocus
+        aria-label={move ? "Notes (optional)" : "What should change?"}
+        placeholder={move ? "Notes (optional)" : "What should change?"}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            send();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+      />
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn" onClick={onClose} disabled={sending}>
+          {move ? "Undo" : "Cancel"}
+        </button>
+        <button type="submit" className="btn primary" disabled={!ready}>
+          Send
+        </button>
+      </div>
+    </form>
   );
 }
 

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,7 +20,11 @@ import (
 )
 
 // okBackend accepts everything; the API tests only care about HTTP behaviour.
-type okBackend struct{ names map[string]string }
+// onExec, when set, sees each exec (argv and stdin).
+type okBackend struct {
+	names  map[string]string
+	onExec func(argv []string, stdin string)
+}
 
 func (b *okBackend) Name() string                                       { return "ok" }
 func (b *okBackend) Detect(context.Context) (env.Info, error)           { return env.Info{}, nil }
@@ -28,7 +33,14 @@ func (b *okBackend) Create(_ context.Context, s env.Spec) error {
 	b.names[s.Name] = "running"
 	return nil
 }
-func (b *okBackend) Exec(context.Context, string, []string, env.ExecOpts) (execx.Result, error) {
+func (b *okBackend) Exec(_ context.Context, _ string, argv []string, o env.ExecOpts) (execx.Result, error) {
+	if b.onExec != nil {
+		var in []byte
+		if o.Stdin != nil {
+			in, _ = io.ReadAll(o.Stdin)
+		}
+		b.onExec(argv, string(in))
+	}
 	return execx.Result{Stdout: []byte("screen text\n")}, nil
 }
 func (b *okBackend) Pause(context.Context, string) error   { return nil }
@@ -55,6 +67,11 @@ var lastManager *session.Manager
 
 func server(t *testing.T) *httptest.Server {
 	t.Helper()
+	return serverWith(t, &okBackend{names: map[string]string{}})
+}
+
+func serverWith(t *testing.T, b *okBackend) *httptest.Server {
+	t.Helper()
 	data := t.TempDir()
 	st, err := store.Open(filepath.Join(data, "brine.db"))
 	if err != nil {
@@ -69,7 +86,7 @@ func server(t *testing.T) *httptest.Server {
 			t.Fatalf("%v %s", err, out)
 		}
 	}
-	m := session.New(st, &okBackend{names: map[string]string{}}, gitx.New(), session.Config{DataDir: data, Image: "img", MaxActive: 1})
+	m := session.New(st, b, gitx.New(), session.Config{DataDir: data, Image: "img", MaxActive: 1})
 	if _, err := m.AddProject(context.Background(), repo, "demo"); err != nil {
 		t.Fatal(err)
 	}

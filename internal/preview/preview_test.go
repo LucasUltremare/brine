@@ -1211,3 +1211,209 @@ func TestSiteCookiesStayWithTheSite(t *testing.T) {
 		t.Error("namespaces repeat")
 	}
 }
+
+// htmlSite serves pages for the selector's tests; /seen tells what the last
+// page request carried.
+func htmlSite(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	lastAE := "-"
+	page := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			lastAE = r.Header.Get("Accept-Encoding")
+			mu.Unlock()
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("ETag", `"v1"`)
+			io.WriteString(w, body)
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/head", page(`<!doctype html><html lang="en"><head><title>t</title></head><body>hi</body></html>`))
+	mux.HandleFunc("/attrs", page("<!DOCTYPE html>\n<HTML>\n<HEAD data-x=\"1\">\n<title>t</title></HEAD><body>hi</body></HTML>"))
+	mux.HandleFunc("/nohead", page(`<!doctype html><html class="x"><body>hi</body></html>`))
+	mux.HandleFunc("/doctype", page(`<!doctype html><header>top</header><p>hi</p>`))
+	mux.HandleFunc("/bare", page(`<p>hi</p>`))
+	mux.HandleFunc("/plain", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		io.WriteString(w, "<head>not a page</head>")
+	})
+	mux.HandleFunc("/app.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		io.WriteString(w, "document.write('<head>')")
+	})
+	mux.HandleFunc("/gz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Content-Encoding", "gzip")
+		io.WriteString(w, "<head>compressed bytes</head>")
+	})
+	mux.HandleFunc("/missing", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(404)
+		io.WriteString(w, "<html><head></head>not found</html>")
+	})
+	mux.HandleFunc("/stream", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, "<!doctype html><html><head><title>s</title></head><body><p>shell</p>")
+		w.(http.Flusher).Flush()
+		select {
+		case <-time.After(1500 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		io.WriteString(w, "<p>late</p></body></html>")
+	})
+	mux.HandleFunc("/seen", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		io.WriteString(w, lastAE)
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { srv.Close() })
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func TestPickInjectedInFramePages(t *testing.T) {
+	h := newHarness(t, 1)
+	h.session("s1", store.StatusRunning, "ok")
+	port := htmlSite(t)
+	c := h.browser("owner")
+	origin := h.open(c, "s1", port, Viewer{Owner: true})
+	frame := []string{"Sec-Fetch-Dest", "iframe", "Accept-Encoding", "gzip, br"}
+
+	for path, want := range map[string]string{
+		"/head":    `<!doctype html><html lang="en"><head>` + pickTag + `<title>t</title></head><body>hi</body></html>`,
+		"/attrs":   "<!DOCTYPE html>\n<HTML>\n<HEAD data-x=\"1\">" + pickTag + "\n<title>t</title></HEAD><body>hi</body></HTML>",
+		"/nohead":  `<!doctype html><html class="x">` + pickTag + `<body>hi</body></html>`,
+		"/doctype": `<!doctype html>` + pickTag + `<header>top</header><p>hi</p>`,
+		"/bare":    pickTag + `<p>hi</p>`,
+	} {
+		resp, body := get(t, c, origin+path, frame...)
+		if resp.StatusCode != 200 || body != want {
+			t.Errorf("%s: %d\n got %q\nwant %q", path, resp.StatusCode, body, want)
+		}
+		if resp.Header.Get("Content-Length") != "" || resp.Header.Get("ETag") != "" {
+			t.Errorf("%s: headers of the site's body kept: %v", path, resp.Header)
+		}
+		if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "frame-ancestors http://127.0.0.1:7433") {
+			t.Errorf("%s: CSP %q", path, resp.Header.Get("Content-Security-Policy"))
+		}
+		// The site was asked for a plain body.
+		if _, seen := get(t, c, origin+"/seen"); seen != "" {
+			t.Errorf("%s: site got Accept-Encoding %q", path, seen)
+		}
+	}
+
+	// Anything but a page of the frame stays as the site sent it.
+	for _, c2 := range []struct {
+		path string
+		hdr  []string
+	}{
+		{"/plain", frame},
+		{"/app.js", []string{"Sec-Fetch-Dest", "iframe"}},
+		{"/app.js", []string{"Sec-Fetch-Dest", "script"}},
+		{"/gz", frame},
+		{"/missing", frame},
+		{"/head", []string{"Sec-Fetch-Dest", "document"}}, // its own tab
+		{"/head", []string{"Sec-Fetch-Dest", "empty"}},    // fetch()
+		{"/head", nil},
+	} {
+		_, body := get(t, c, origin+c2.path, c2.hdr...)
+		if strings.Contains(body, PickPath) {
+			t.Errorf("%s %v: injected: %q", c2.path, c2.hdr, body)
+		}
+	}
+	// A new tab keeps the browser's Accept-Encoding.
+	get(t, c, origin+"/head", "Sec-Fetch-Dest", "document", "Accept-Encoding", "gzip")
+	if _, seen := get(t, c, origin+"/seen"); seen != "gzip" {
+		t.Errorf("new tab: site got Accept-Encoding %q", seen)
+	}
+}
+
+func TestPickStreamsPages(t *testing.T) {
+	h := newHarness(t, 1)
+	h.session("s1", store.StatusRunning, "ok")
+	port := htmlSite(t)
+	c := h.browser("owner")
+	origin := h.open(c, "s1", port, Viewer{Owner: true})
+
+	req, _ := http.NewRequest("GET", origin+"/stream", nil)
+	req.Header.Set("Sec-Fetch-Dest", "iframe")
+	start := time.Now()
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	br := bufio.NewReader(resp.Body)
+	first, err := br.ReadString('>') // "<!doctype html>"
+	for err == nil && !strings.Contains(first, "<p>shell</p>") {
+		var more string
+		more, err = br.ReadString('>')
+		first += more
+	}
+	if err != nil || time.Since(start) > time.Second {
+		t.Fatalf("shell after %v (%v): %q", time.Since(start), err, first)
+	}
+	if !strings.Contains(first, "<head>"+pickTag) {
+		t.Errorf("shell without the tag: %q", first)
+	}
+	rest, _ := io.ReadAll(br)
+	if string(rest) != "<p>late</p></body></html>" || time.Since(start) < time.Second {
+		t.Errorf("rest after %v: %q", time.Since(start), rest)
+	}
+}
+
+func TestPickScriptNeedsGrant(t *testing.T) {
+	h := newHarness(t, 1)
+	h.session("s1", store.StatusRunning, "ok")
+	port := htmlSite(t)
+
+	// No grant: the same answer as any path.
+	resp, body := get(t, h.browser("owner"), h.base+PickPath, "Sec-Fetch-Dest", "script")
+	if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, "brinePick") {
+		t.Fatalf("without grant: %d %q", resp.StatusCode, body)
+	}
+	c := h.browser("owner")
+	origin := h.open(c, "s1", port, Viewer{Owner: true})
+	resp, body = get(t, c, origin+PickPath, "Sec-Fetch-Dest", "script")
+	if resp.StatusCode != 200 || body != string(pickJS) || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") ||
+		resp.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(resp.Header.Get("Cache-Control"), "max-age=") {
+		t.Fatalf("with grant: %d %v", resp.StatusCode, resp.Header)
+	}
+	// Another device's cookie does not open it.
+	resp, _ = get(t, h.browser("dev1"), origin+PickPath)
+	if resp.StatusCode == 200 {
+		t.Fatal("served without this device's grant")
+	}
+	// Nor from another site.
+	resp, _ = get(t, c, origin+PickPath, "Sec-Fetch-Site", "cross-site")
+	if resp.StatusCode == 200 {
+		t.Fatal("served to another site")
+	}
+}
+
+func TestPickTagPosition(t *testing.T) {
+	for in, want := range map[string]int{
+		"":                         0,
+		"<head>":                   6,
+		"<HeAd >x":                 7,
+		"<header><head>":           14,
+		"<html><head":              6, // the head tag is not finished: after <html>
+		"<!doctype html><headers>": 15,
+		"<!DOCTYPE html>\n<p>":     15,
+		"<body>":                   0,
+	} {
+		if got := tagPosition([]byte(in)); got != want {
+			t.Errorf("tagPosition(%q) = %d, want %d", in, got, want)
+		}
+	}
+	if settled([]byte("<html><bo")) || !settled([]byte("<html><body class=x>")) || !settled([]byte("<head>")) {
+		t.Error("settled")
+	}
+}
