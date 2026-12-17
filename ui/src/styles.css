@@ -1230,6 +1230,19 @@ body {
     padding: 13px 16px;
     min-height: 56px;
   }
+  /* On a phone a list beside the text leaves it no room: it goes below. */
+  @media (max-width: 640px) {
+    .srow:has(select) {
+      flex-wrap: wrap;
+    }
+    .srow:has(select) > :last-child {
+      flex: 1 1 100%;
+      justify-content: space-between;
+    }
+    .srow:has(> .ic):has(select) > :last-child {
+      margin-left: 46px;
+    }
+  }
   .srow .ic {
     width: 32px;
     height: 32px;
