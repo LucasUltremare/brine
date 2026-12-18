@@ -195,11 +195,16 @@ export type PickWhere = "before" | "after" | "inside";
 export type PickMessage =
   | { kind: "ready" }
   | { kind: "cancel" }
+  /** A move was sent and the page has since changed where the element is. */
+  | { kind: "applied" }
   | { kind: "select"; el: PickedElement; page: string }
   | { kind: "move"; el: PickedElement; target: PickedElement; where: PickWhere; page: string };
 
-/** Commands to the selector. */
-export type PickCommand = "on" | "off" | "clear" | "undo";
+/**
+ * Commands to the selector. "undo" drops the move shown (the page itself is
+ * never changed); "sent" drops it too and watches for the agent's change.
+ */
+export type PickCommand = "on" | "off" | "clear" | "undo" | "sent";
 
 const PICK_ATTRS = ["href", "src", "alt", "aria-label", "role", "data-testid", "name", "type", "placeholder"];
 const PICK_STYLES = ["color", "background-color", "font-size", "font-weight", "padding", "margin", "border-radius", "display", "gap"]; // prettier-ignore
@@ -309,6 +314,7 @@ export function readPickMessage(
   switch (m.kind) {
     case "ready":
     case "cancel":
+    case "applied":
       return { kind: m.kind };
     case "select": {
       const el = readElement(m.el);

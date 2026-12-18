@@ -34,6 +34,8 @@ const REFRESH_MS = 10_000;
 const PICK_READY_MS = 3_000;
 /** How long "Sent to the session" stays. */
 const SENT_MS = 3_000;
+/** How long "Waiting for the agent" may stay after a move is sent. */
+const WAIT_MS = 180_000;
 
 /** What was picked in the page, waiting for Send. */
 type Pick = Extract<PickMessage, { kind: "select" | "move" }>;
@@ -69,6 +71,8 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
     pickRef.current = pick;
   }, [pick]);
   const [sent, setSent] = useState(false);
+  /** A move was sent and the page has not changed there yet. */
+  const [waiting, setWaiting] = useState(false);
 
   // The port list, polled: quickly (with backoff) while there is nothing to
   // show, slowly while the site shows.
@@ -181,6 +185,7 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
   useEffect(() => {
     if (!picking || !loaded) return;
     setPickState("waiting");
+    setWaiting(false); // a new page: whatever was sent shows as its code is now
     tell("on");
     const t = setTimeout(() => setPickState((s) => (s === "ready" ? s : "failed")), PICK_READY_MS);
     return () => clearTimeout(t);
@@ -194,6 +199,7 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
       const m = readPickMessage(e, src, frame.current?.contentWindow ?? null);
       if (!m) return;
       if (m.kind === "ready") setPickState("ready");
+      else if (m.kind === "applied") setWaiting(false);
       else if (m.kind === "cancel") {
         if (pickRef.current?.kind === "move") tell("undo");
         setPick(null);
@@ -212,10 +218,17 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
     return () => clearTimeout(t);
   }, [sent]);
 
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setWaiting(false), WAIT_MS);
+    return () => clearTimeout(t);
+  }, [waiting]);
+
   const togglePick = () => {
     if (picking) {
       tell("off");
       setPick(null);
+      setWaiting(false);
     }
     setPicking(!picking);
   };
@@ -228,8 +241,16 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
     if (!pick || port === undefined) return;
     await api.sendInput(session.id, buildPickPrompt(pick, note, port), true);
     setPick(null);
-    tell("clear");
-    setSent(true);
+    if (pick.kind === "move") {
+      // The page was never changed: it shows the old order until the agent's
+      // edit reaches it, and the selector says when it does.
+      tell("sent");
+      setSent(false);
+      setWaiting(true);
+    } else {
+      tell("clear");
+      setSent(true);
+    }
   };
 
   const choose = (p: number) => {
@@ -403,6 +424,10 @@ export function PreviewPane({ session, onError }: { session: Session; onError: (
         {picking && !shown && loaded ? (
           pick ? (
             <PickPanel key={pickN} pick={pick} onSend={sendPick} onClose={closePick} onError={onError} />
+          ) : waiting ? (
+            <p role="status" className="pick-note">
+              <span className="live-dot" aria-hidden /> Sent. Waiting for the agent to move it…
+            </p>
           ) : sent ? (
             <p role="status" className="pick-note">
               <Icon name="check" size={14} /> Sent to the session

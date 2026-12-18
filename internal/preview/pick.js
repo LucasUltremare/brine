@@ -2,8 +2,14 @@
 // pages in the UI's frame, it does nothing until the UI sends "on": then a
 // click selects an element and a drag moves one, and what was picked goes to
 // the UI, which asks the person what to change. It answers only the frame's
-// parent (frame-ancestors makes that Brine's UI) and changes the page only
-// while it is on.
+// parent (frame-ancestors makes that Brine's UI).
+//
+// It never changes the site's own elements: the page belongs to its framework
+// (React, Vue, Svelte…), which would reconcile against a DOM it did not make
+// and show the wrong thing after the next update. A move is shown in an
+// overlay of its own instead: a copy of the element where it would go, the
+// original dimmed in place. Sent, the copy goes away and the page stays as
+// its code says until the agent changes the code.
 (function () {
   "use strict";
   var me = document.currentScript;
@@ -21,6 +27,7 @@
   var DRAG_PX = 6;
   var HOLD_MS = 350;
   var TOUCH_SLOP = 10;
+  var GHOST_NODES = 150; // a larger element is shown as a plain box
   var VOID =
     /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr|textarea|select|svg|video|audio|canvas|iframe)$/;
   var ATTRS = ["href", "src", "alt", "aria-label", "role", "data-testid", "name", "type", "placeholder"];
@@ -30,11 +37,17 @@
   var uiOrigin = null;
   var host, ui; // overlay: a shadow root of our own
   var hover = null;
-  var selected = null;
-  var press = null; // {x, y, el, touch, armed, dragging, timer}
-  var drop = null; // {target, where}
+  var selected = null; // {el, sel}: sel finds it again after the framework replaces it
+  var press = null; // {x, y, el, touch, armed, dragging, timer, ghost}
+  var drop = null; // {target, where, side}
   var justDragged = false;
-  var moves = []; // {el, parent, next}: for undo
+  var pending = null; // a move not sent yet: {el, sel, target, tsel, where, side, ghost, stale}
+  var waiting = null; // a move sent: {el, parent, places, was}, until the page changes there
+  var point = null; // the pointer's last place, to find what is under it after a change
+  var observer = null; // MutationObserver: the page changed
+  var sizes = null; // ResizeObserver: what is drawn changed size
+  var sized = [];
+  var frame = 0; // a redraw is scheduled
 
   function send(m) {
     if (!uiOrigin) return;
@@ -56,6 +69,7 @@
     } else if (c.cmd === "off") stop();
     else if (c.cmd === "clear") clearSelection();
     else if (c.cmd === "undo") undo();
+    else if (c.cmd === "sent") sent();
   });
 
   // --- turning on and off
@@ -78,14 +92,29 @@
     ["touchend", onTouchEnd, { capture: true, passive: false }],
     ["touchcancel", cancelPress, true],
     ["keydown", onKey, true],
-    ["scroll", draw, { capture: true, passive: true }],
-    ["resize", draw, { passive: true }],
+    ["scroll", later, { capture: true, passive: true }],
+    ["resize", later, { passive: true }],
+    ["transitionend", later, { capture: true, passive: true }],
+    ["animationend", later, { capture: true, passive: true }],
+    ["load", later, { capture: true, passive: true }], // images and fonts take their size
+    ["pagehide", stop, false],
   ];
 
   function start() {
     if (on) return;
     on = true;
     for (var i = 0; i < listeners.length; i++) win.addEventListener(listeners[i][0], listeners[i][1], listeners[i][2]);
+    try {
+      observer = new MutationObserver(changed);
+      observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true }); // prettier-ignore
+    } catch (e) {
+      observer = null;
+    }
+    try {
+      sizes = new ResizeObserver(later);
+    } catch (e) {
+      sizes = null;
+    }
     draw();
   }
 
@@ -94,27 +123,131 @@
     on = false;
     for (var i = 0; i < listeners.length; i++)
       win.removeEventListener(listeners[i][0], listeners[i][1], listeners[i][2]);
+    if (observer) observer.disconnect();
+    if (sizes) sizes.disconnect();
+    observer = sizes = null;
+    sized = [];
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
     cancelPress();
-    hover = selected = drop = null;
+    hover = selected = drop = pending = waiting = point = null;
     if (host && host.parentNode) host.parentNode.removeChild(host);
   }
 
   function clearSelection() {
-    selected = drop = null;
+    selected = drop = pending = null;
     cancelPress();
     draw();
   }
 
+  // undo: the move shown is dropped. The page itself was never changed.
   function undo() {
-    var m = moves.pop();
-    if (!m) return;
-    try {
-      if (m.parent.isConnected) m.parent.insertBefore(m.el, m.next && m.next.parentNode === m.parent ? m.next : null);
-    } catch (e) {
-      /* the page changed under it */
-    }
+    pending = null;
     selected = null;
     draw();
+  }
+
+  // sent: the move went to the agent. The copy goes, the page shows what its
+  // code says, and "applied" goes to the UI when the page changes around the
+  // element (the agent's edit reached it).
+  function sent() {
+    var p = pending;
+    clearSelection();
+    waiting = null;
+    if (!p) return;
+    var el = alive(p.el, p.sel);
+    if (!el) return;
+    var t = alive(p.target, p.tsel);
+    var places = [el.parentNode];
+    if (t && t.parentNode !== el.parentNode && p.where !== "inside") places.push(t.parentNode);
+    if (t && p.where === "inside") places.push(t);
+    waiting = { el: el, parent: el.parentNode, places: places, was: signature(places) };
+  }
+
+  // --- following the page as it changes (an update of the dev server, a
+  // state change, a font that loads)
+
+  function changed(records) {
+    if (pending && pending.el && !pending.stale) {
+      for (var i = 0; i < records.length; i++) {
+        if (pending.el.contains(records[i].target)) {
+          pending.stale = true; // the copy no longer looks like it
+          break;
+        }
+      }
+    }
+    later();
+  }
+
+  function later() {
+    if (!on || frame) return;
+    frame = requestAnimationFrame(function () {
+      frame = 0;
+      refresh();
+    });
+  }
+
+  // refresh: what is drawn follows the page. An element the framework
+  // replaced is found again where it can be; what is under the pointer is
+  // looked up again.
+  function refresh() {
+    if (!on) return;
+    if (waiting) {
+      var w = waiting;
+      if (!w.el.isConnected || w.el.parentNode !== w.parent || signature(w.places) !== w.was) {
+        waiting = null;
+        send({ kind: "applied" });
+      }
+    }
+    if (selected) {
+      var s = alive(selected.el, selected.sel);
+      if (s) selected.el = s;
+      else selected = null;
+    }
+    if (pending) {
+      var el = alive(pending.el, pending.sel);
+      var t = alive(pending.target, pending.tsel);
+      if (el !== pending.el) pending.stale = true;
+      pending.el = el;
+      pending.target = t;
+      if (el && pending.stale) {
+        pending.ghost = ghostOf(el);
+        pending.stale = false;
+      }
+    }
+    if (drop && !drop.target.isConnected) drop = null;
+    if (!press && point) hover = at(point.x, point.y);
+    else if (hover && !hover.isConnected) hover = null;
+    draw();
+  }
+
+  // signature: what the children of the places look like. A framework may
+  // apply a new order by moving elements or by rewriting them where they are
+  // (React without keys does that), so it is their content that tells.
+  function signature(places) {
+    var s = "";
+    for (var i = 0; i < places.length; i++) {
+      var p = places[i];
+      if (!p || !p.isConnected) return "gone" + i;
+      for (var c = p.firstElementChild; c; c = c.nextElementSibling)
+        s += "<" + c.tagName + ">" + cut(c.textContent, 200) + (c.getAttribute("href") || "") + "\u0000";
+      s += "\u0001";
+    }
+    return s;
+  }
+
+  // alive: el if it is still in the page, else what sel finds now (the same
+  // kind of element), else null.
+  function alive(el, sel) {
+    if (!el) return null;
+    if (el.isConnected) return el;
+    if (!sel) return null;
+    try {
+      var n = document.querySelector(sel);
+      return n && n.tagName === el.tagName && pickable(n) ? n : null;
+    } catch (e) {
+      return null;
+    }
   }
 
   // --- events
@@ -136,11 +269,9 @@
 
   function onMove(e) {
     if (e.pointerType === "touch") return; // touch has its own events
+    point = { x: e.clientX, y: e.clientY };
     if (press && !press.touch) {
-      if (!press.dragging && dist(press, e) > DRAG_PX) {
-        press.dragging = true;
-        selected = press.el;
-      }
+      if (!press.dragging && dist(press, e) > DRAG_PX) startDrag(press);
       if (press.dragging) {
         drop = dropAt(e.clientX, e.clientY, press.el);
         hover = null;
@@ -193,7 +324,7 @@
     p.timer = setTimeout(function () {
       if (press !== p) return;
       p.armed = true;
-      selected = el;
+      selected = { el: el, sel: "" };
       hover = null;
       draw();
     }, HOLD_MS);
@@ -210,7 +341,7 @@
       return;
     }
     e.preventDefault();
-    if (!press.dragging && dist(press, t) > DRAG_PX) press.dragging = true;
+    if (!press.dragging && dist(press, t) > DRAG_PX) startDrag(press);
     if (press.dragging) {
       drop = dropAt(t.clientX, t.clientY, press.el);
       draw();
@@ -247,7 +378,7 @@
       cancelPress();
       return;
     }
-    selected = drop = null;
+    selected = drop = pending = null;
     draw();
     send({ kind: "cancel" });
   }
@@ -259,9 +390,18 @@
   // --- selecting and moving
 
   function choose(el) {
-    selected = el;
+    var d = describe(el);
+    pending = null; // one pick at a time: the panel shows only the last
+    selected = { el: el, sel: d.selector || "" };
     draw();
-    send({ kind: "select", el: describe(el), page: page() });
+    send({ kind: "select", el: d, page: page() });
+  }
+
+  function startDrag(p) {
+    p.dragging = true;
+    pending = null;
+    selected = { el: p.el, sel: "" };
+    p.ghost = ghostOf(p.el);
   }
 
   function finishDrag() {
@@ -272,18 +412,21 @@
       draw();
       return;
     }
-    // Described where they are now: that is what the source says.
-    var msg = { kind: "move", el: describe(el), target: describe(d.target), where: d.where, page: page() };
-    try {
-      var m = { el: el, parent: el.parentNode, next: el.nextSibling };
-      if (d.where === "inside") d.target.appendChild(el);
-      else d.target.parentNode.insertBefore(el, d.where === "before" ? d.target : d.target.nextSibling);
-      moves.push(m);
-    } catch (e) {
-      draw();
-      return;
-    }
-    selected = el;
+    // Described where they are: the page is as the source says.
+    var a = describe(el);
+    var b = describe(d.target);
+    var msg = { kind: "move", el: a, target: b, where: d.where, page: page() };
+    pending = {
+      el: el,
+      sel: a.selector || "",
+      target: d.target,
+      tsel: b.selector || "",
+      where: d.where,
+      side: d.side,
+      ghost: press.ghost || ghostOf(el),
+      stale: false,
+    };
+    selected = { el: el, sel: a.selector || "" };
     draw();
     send(msg);
   }
@@ -487,6 +630,86 @@
     return cut(location.pathname + location.search + location.hash, 500);
   }
 
+  // --- the copy of a moved element
+  //
+  // Built in our own shadow root, so it never touches the page. Its look comes
+  // from the computed style of each original element, written inline (the
+  // page's style sheets do not reach into the shadow root). Nothing in it runs
+  // or loads a page: no scripts, frames or media, no custom elements (whose
+  // code would run), no ids, handlers or links.
+
+  var SKIP = /^(script|style|link|meta|base|template|noscript|slot|title)$/;
+  var BLANK = /^(iframe|frame|frameset|object|embed|video|audio|canvas|portal|applet|dialog)$/;
+  var KEEP = /^(src|srcset|sizes|alt|type|value|placeholder|checked|disabled|selected|width|height|colspan|rowspan|viewbox|d|points|x|y|x1|x2|y1|y2|cx|cy|r|rx|ry|fill|stroke|stroke-width|transform|preserveaspectratio)$/; // prettier-ignore
+  var SVG_NS = "http://www.w3.org/2000/svg";
+
+  function ghostOf(el) {
+    var left = { n: GHOST_NODES };
+    var c = null;
+    try {
+      c = copy(el, left, true);
+    } catch (e) {
+      c = null;
+    }
+    if (c && left.n >= 0) return c;
+    // Too large or not copyable: a box with its name.
+    var box = document.createElement("div");
+    box.textContent = short(el);
+    box.style.cssText = "font:600 12px/1.4 ui-monospace,monospace;color:#9f1239;background:rgba(255,255,255,.85);padding:6px 8px;width:100%;height:100%;box-sizing:border-box;overflow:hidden"; // prettier-ignore
+    return box;
+  }
+
+  function copy(n, left, root) {
+    if (n.nodeType === 3) return document.createTextNode(n.nodeValue);
+    if (n.nodeType !== 1 || --left.n < 0) return null;
+    var tag = n.localName;
+    if (SKIP.test(tag)) return null;
+    var cs = getComputedStyle(n);
+    if (cs.display === "none") return null;
+    var svg = n.namespaceURI === SVG_NS;
+    if (svg && (tag === "foreignobject" || tag === "foreignObject" || tag === "use" || tag === "a")) return null;
+    var c;
+    if (svg) c = document.createElementNS(SVG_NS, tag);
+    else if (n.namespaceURI !== "http://www.w3.org/1999/xhtml" || BLANK.test(tag) || tag.indexOf("-") >= 0)
+      c = document.createElement(/^inline/.test(cs.display) ? "span" : "div");
+    else c = document.createElement(tag);
+    for (var i = 0; i < n.attributes.length; i++) {
+      var a = n.attributes[i];
+      if (KEEP.test(a.name.toLowerCase()) && !/^\s*javascript:/i.test(a.value)) {
+        try {
+          c.setAttribute(a.name, a.value);
+        } catch (e) {
+          /* not an attribute this element takes */
+        }
+      }
+    }
+    if (tag === "input" || tag === "textarea") c.value = n.value;
+    var st = c.style;
+    for (var j = 0; j < cs.length; j++) st.setProperty(cs[j], cs.getPropertyValue(cs[j]));
+    st.setProperty("pointer-events", "none", "important");
+    st.setProperty("transition", "none", "important");
+    st.setProperty("animation", "none", "important");
+    if (root) {
+      var r = n.getBoundingClientRect();
+      st.setProperty("position", "relative", "important");
+      st.setProperty("inset", "auto", "important");
+      st.setProperty("margin", "0", "important");
+      st.setProperty("transform", "none", "important");
+      st.setProperty("float", "none", "important");
+      st.setProperty("box-sizing", "border-box", "important");
+      st.setProperty("width", r.width + "px", "important");
+      st.setProperty("height", r.height + "px", "important");
+    }
+    if (!BLANK.test(tag) && tag !== "textarea" && tag !== "select") {
+      for (var k = n.firstChild; k; k = k.nextSibling) {
+        var kc = copy(k, left, false);
+        if (left.n < 0) return null;
+        if (kc) c.appendChild(kc);
+      }
+    }
+    return c;
+  }
+
   // --- the overlay
 
   function overlay() {
@@ -497,18 +720,23 @@
         "all:initial;position:fixed;inset:0;pointer-events:none;z-index:" + MAX + ";display:block;contain:strict";
       var root = host.attachShadow({ mode: "closed" });
       root.innerHTML =
-        "<style>div{position:fixed;pointer-events:none;box-sizing:border-box;display:none}" +
+        "<style>.h,.s,.l,.d,.i,.o,.g{position:fixed;pointer-events:none;box-sizing:border-box;display:none}" +
         ".h{border:2px solid #38bdf8;background:rgba(56,189,248,.08);border-radius:2px}" +
         ".s{border:2px solid #f59e0b;background:rgba(245,158,11,.10);border-radius:2px}" +
         ".l{font:600 11px/16px ui-monospace,monospace;color:#04111f;background:#38bdf8;padding:0 5px;border-radius:3px;white-space:nowrap;max-width:60vw;overflow:hidden;text-overflow:ellipsis}" +
         ".d{background:#f43f5e;border-radius:2px;box-shadow:0 0 0 1px #fff}" +
-        ".i{border:2px dashed #f43f5e;background:rgba(244,63,94,.08)}</style>" +
-        '<div class="h"></div><div class="s"></div><div class="l"></div><div class="d"></div>';
+        ".i{border:2px dashed #f43f5e;background:rgba(244,63,94,.08)}" +
+        ".o{background:repeating-linear-gradient(135deg,rgba(255,255,255,.72) 0 6px,rgba(255,255,255,.5) 6px 12px);outline:1px dashed #94a3b8}" +
+        ".g{opacity:.9;outline:2px dashed #f43f5e;outline-offset:1px;box-shadow:0 6px 18px rgba(15,23,42,.28);overflow:visible}</style>" +
+        '<div class="o"></div><div class="g"></div><div class="h"></div><div class="s"></div><div class="d"></div><div class="l"></div>';
       ui = {
         hover: root.querySelector(".h"),
         sel: root.querySelector(".s"),
         label: root.querySelector(".l"),
         line: root.querySelector(".d"),
+        dim: root.querySelector(".o"),
+        ghost: root.querySelector(".g"),
+        shown: null, // the copy in ghost now
       };
     }
     document.documentElement.appendChild(host);
@@ -534,16 +762,42 @@
     return s;
   }
 
+  // shown: the move drawn now, the one being dragged or the one not sent yet.
+  function shownMove() {
+    if (press && press.dragging) {
+      return drop ? { el: press.el, target: drop.target, where: drop.where, side: drop.side, ghost: press.ghost } : null; // prettier-ignore
+    }
+    return pending && pending.el && pending.target ? pending : null;
+  }
+
+  // ResizeObserver on what is drawn: a size change redraws it.
+  function track(els) {
+    if (!sizes) return;
+    var same = els.length === sized.length;
+    for (var i = 0; same && i < els.length; i++) same = els[i] === sized[i];
+    if (same) return;
+    sizes.disconnect();
+    for (var j = 0; j < els.length; j++) sizes.observe(els[j]);
+    sized = els;
+  }
+
   function draw() {
     if (!on) return;
     var o = overlay();
-    var focus = hover && hover !== selected ? hover : null;
-    if (selected && selected.isConnected) place(o.sel, selected.getBoundingClientRect());
+    var sel = selected && selected.el.isConnected ? selected.el : null;
+    if (hover && !hover.isConnected) hover = null;
+    var focus = hover && hover !== sel ? hover : null;
+    var dragging = !!(press && press.dragging);
+    var mv = shownMove();
+    if (mv && !(mv.el.isConnected && mv.target.isConnected)) mv = null;
+    track([focus, sel, mv && mv.el, mv && mv.target].filter(Boolean));
+
+    if (sel && !mv) place(o.sel, sel.getBoundingClientRect());
     else hide(o.sel);
-    if (focus && !(press && press.dragging)) place(o.hover, focus.getBoundingClientRect());
+    if (focus && !dragging && !mv) place(o.hover, focus.getBoundingClientRect());
     else hide(o.hover);
-    var named = focus || selected;
-    if (named && named.isConnected && !(press && press.dragging)) {
+    var named = focus || sel;
+    if (named && !dragging && !mv) {
       var r = named.getBoundingClientRect();
       o.label.textContent = short(named);
       o.label.style.display = "block";
@@ -551,9 +805,12 @@
       o.label.style.top = (r.top > 20 ? r.top - 18 : r.bottom + 2) + "px";
       o.label.style.width = o.label.style.height = "";
     } else hide(o.label);
-    var d = drop;
-    if (d && d.target.isConnected) {
+
+    var d = mv;
+    if (d) {
+      var e = d.el.getBoundingClientRect();
       var t = d.target.getBoundingClientRect();
+      place(o.dim, e);
       if (d.where === "inside") {
         o.line.className = "i";
         place(o.line, t);
@@ -563,6 +820,32 @@
         var y = d.where === "before" ? t.top : t.bottom;
         place(o.line, d.side ? { left: x - 2, top: t.top, width: 4, height: t.height } : { left: t.left, top: y - 2, width: t.width, height: 4 }); // prettier-ignore
       }
-    } else hide(o.line);
+      // The copy sits on the place it would go: centered on the line, or at
+      // the start of an empty container.
+      var g = { width: e.width, height: e.height, left: t.left, top: t.top };
+      if (d.where !== "inside") {
+        if (d.side) {
+          g.left = x - e.width / 2;
+          g.top = t.top + (t.height - e.height) / 2;
+        } else g.top = y - e.height / 2;
+      }
+      var vw = document.documentElement.clientWidth || win.innerWidth;
+      g.left = Math.max(0, Math.min(g.left, vw - g.width));
+      g.top = Math.max(0, g.top);
+      if (o.shown !== d.ghost) {
+        while (o.ghost.firstChild) o.ghost.removeChild(o.ghost.firstChild);
+        if (d.ghost) o.ghost.appendChild(d.ghost);
+        o.shown = d.ghost;
+      }
+      place(o.ghost, g);
+    } else {
+      hide(o.dim);
+      hide(o.ghost);
+      hide(o.line);
+      if (o.shown) {
+        while (o.ghost.firstChild) o.ghost.removeChild(o.ghost.firstChild);
+        o.shown = null;
+      }
+    }
   }
 })();

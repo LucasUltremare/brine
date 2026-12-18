@@ -3,6 +3,10 @@
 Brine's notable changes. Versions are tagged when a release is made; until then the next
 version is listed as unreleased.
 
+## Unreleased
+
+- **Select in the preview** no longer scrambles the page after a move is sent: a move is shown as a copy over the page and the page is left to its framework, so after the agent's change it shows exactly the new order without a reload (with "Waiting for the agent" until then), and the outline follows an element that changes size or place.
+
 ## 0.6.0 (2026-12-17)
 
 - **Select in the preview.** Turn on **Select** in the preview, click an element of the page and say

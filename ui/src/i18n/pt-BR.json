@@ -1204,6 +1204,7 @@
   "Select": "Selecionar",
   "Click an element to ask for a change, or drag one to move it": "Clique num elemento para pedir uma mudança, ou arraste um para movê-lo",
   "Sent to the session": "Enviado para a sessão",
+  "Sent. Waiting for the agent to move it…": "Enviado. Aguardando o agente mover…",
   "The selector could not start on this page. Reload it, or the site's security settings may block it.": "O seletor não conseguiu iniciar nesta página. Recarregue-a, ou as configurações de segurança do site podem estar bloqueando.",
   "Selected element": "Elemento selecionado",
   "Move {0} before {1}": "Mover {0} antes de {1}",

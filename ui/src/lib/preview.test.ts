@@ -97,6 +97,7 @@ describe("preview select mode", () => {
   it("reads the selector's messages from the frame only", () => {
     expect(read({ brinePick: { kind: "ready" } })).toEqual({ kind: "ready" });
     expect(read({ brinePick: { kind: "cancel" } })).toEqual({ kind: "cancel" });
+    expect(read({ brinePick: { kind: "applied", el: { tag: "li" } } })).toEqual({ kind: "applied" });
     for (const o of ["http://127.0.0.1:7441", "http://127.0.0.1:7433", "null"])
       expect(read({ brinePick: { kind: "ready" } }, o)).toBeNull();
     // Another window of the same origin (a popup of the site, a nested frame).
@@ -154,6 +155,7 @@ describe("preview select mode", () => {
 
   it("names commands and elements in a few words", () => {
     expect(pickCommand("on")).toEqual({ brinePick: { cmd: "on" } });
+    expect(pickCommand("sent")).toEqual({ brinePick: { cmd: "sent" } });
     expect(pickSummary({ tag: "button", classes: ["btn"], text: "Buy now" })).toBe("button.btn · Buy now");
     expect(pickSummary({ tag: "a", id: "home" })).toBe("a#home");
     expect(pickSummary({ tag: "img", attrs: { alt: "Logo" } })).toBe("img · Logo");

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -1415,5 +1416,28 @@ func TestPickTagPosition(t *testing.T) {
 	}
 	if settled([]byte("<html><bo")) || !settled([]byte("<html><body class=x>")) || !settled([]byte("<head>")) {
 		t.Error("settled")
+	}
+}
+
+// The selector must never move the site's own elements: the site's framework
+// (React, Vue…) reconciles against the DOM it made, and a moved element shows
+// as the wrong order after the next update. A move is drawn in the overlay.
+func TestPickLeavesThePageAlone(t *testing.T) {
+	js := string(pickJS)
+	for _, call := range []string{".insertBefore(", ".replaceChild(", ".replaceWith(", ".insertAdjacentElement(", ".prepend(", ".before(", ".after("} {
+		if strings.Contains(js, call) {
+			t.Errorf("pick.js calls %s", call)
+		}
+	}
+	// appendChild only on nodes of its own: the overlay's host, and the copy.
+	allowed := map[string]bool{"document.documentElement": true, "o.ghost": true, "c": true}
+	re := regexp.MustCompile(`([\w.]+)\.appendChild\(`)
+	for _, m := range re.FindAllStringSubmatch(js, -1) {
+		if !allowed[m[1]] {
+			t.Errorf("pick.js appends to %s", m[1])
+		}
+	}
+	if !strings.Contains(js, "document.documentElement.appendChild(host)") {
+		t.Error("the overlay's host is not where the test expects it")
 	}
 }
