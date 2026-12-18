@@ -30,6 +30,8 @@ your own CLI subscriptions, and your code never leaves your machine.
 
 License: [AGPL-3.0](LICENSE). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security:
 [SECURITY.md](SECURITY.md). Code of conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+Brine™ and Saltbe™ are trademarks of Lucas Ultremare: forks are welcome under their own
+name ([TRADEMARKS.md](TRADEMARKS.md)).
 
 ## Install
 
